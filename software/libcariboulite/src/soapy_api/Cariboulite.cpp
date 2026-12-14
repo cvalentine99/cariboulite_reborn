@@ -203,7 +203,7 @@ bool Cariboulite::hasGainMode(const int direction, const size_t channel) const
 void Cariboulite::setGainMode( const int direction, const size_t channel, const bool automatic )
 {
     //printf("setGainMode dir: %d, channel: %ld, auto: %d\n", direction, channel, automatic);
-    bool rx_gain = radio->rx_gain_value_db;
+    int rx_gain = radio->rx_gain_value_db;
 
     if (direction == SOAPY_SDR_RX)
     {
