@@ -106,7 +106,7 @@ struct bcm2835_smi_dev_instance
     smi_stream_state_en state;
     struct mutex read_lock;
     struct mutex write_lock;
-    spinlock_t state_lock;
+    struct mutex state_lock;        // serialises stream start/stop; may sleep
     wait_queue_head_t poll_event;
     uint32_t current_read_chunk;
     uint32_t counter_missed;
@@ -226,7 +226,7 @@ static int set_state(smi_stream_state_en new_state)
     if (inst == NULL) return 0;
     dev_info(inst->dev, "Set STREAMING_STATUS = %d, cur_addr = %d", new_state, new_address);
     
-    spin_lock(&inst->state_lock);
+    mutex_lock(&inst->state_lock);
     
     // in any case if we want to change the state
     // then stop the current transfer and update the new state.
@@ -237,7 +237,10 @@ static int set_state(smi_stream_state_en new_state)
 
         if(smi_is_active(inst->smi_inst))
         {
-            spin_unlock(&inst->state_lock);
+            // the DMA is already terminated, so the stream is not running:
+            // record that, otherwise a retry of the same state is a no-op
+            inst->state = smi_stream_idle;
+            mutex_unlock(&inst->state_lock);
             return -EAGAIN;
         }
         
@@ -251,7 +254,7 @@ static int set_state(smi_stream_state_en new_state)
     // else if the state is the same, do nothing
     else
     {
-        spin_unlock(&inst->state_lock);
+        mutex_unlock(&inst->state_lock);
         dev_info(inst->dev, "State is the same as before");
         return 0;
     }
@@ -266,6 +269,7 @@ static int set_state(smi_stream_state_en new_state)
             // remove all data inside the tx_fifo
             if (mutex_lock_interruptible(&inst->write_lock))
             {
+                mutex_unlock(&inst->state_lock);
                 return -EINTR;
             }
             kfifo_reset(&inst->tx_fifo);
@@ -276,13 +280,20 @@ static int set_state(smi_stream_state_en new_state)
             
             //ret = transfer_thread_init(inst, DMA_MEM_TO_DEV, stream_smi_write_dma_callback);
             mb();
-            spin_unlock(&inst->state_lock);
+            mutex_unlock(&inst->state_lock);
             
             // return the success
             return ret;
         }
         else
         {
+            // The DMA is stopped here, so nothing is writing the rx fifo.
+            // Drop whatever is left from the previous stream (other channel
+            // or other frequency) before starting the new one.
+            mutex_lock(&inst->read_lock);
+            kfifo_reset(&inst->rx_fifo);
+            mutex_unlock(&inst->read_lock);
+
             ret = transfer_thread_init(inst, DMA_DEV_TO_MEM, stream_smi_read_dma_callback);
         }
         
@@ -300,7 +311,7 @@ static int set_state(smi_stream_state_en new_state)
     }
     mb();
     
-    spin_unlock(&inst->state_lock);
+    mutex_unlock(&inst->state_lock);
     
     // return the success
     return ret;
@@ -775,9 +786,10 @@ void transfer_thread_stop(struct bcm2835_smi_dev_instance *inst)
     //int errors = 0;
     //dev_info(inst->dev, "Reader state became idle, terminating dma %u %u", (inst->address_changed) ,errors);
     print_smil_registers_ext("thread stop 0");
-    spin_lock(&inst->smi_inst->transaction_lock);
+    // dmaengine_terminate_sync() may sleep while it waits for a running
+    // callback, so it must not be called with a spinlock held. Start and
+    // stop are serialised by state_lock (a mutex).
     dmaengine_terminate_sync(inst->smi_inst->dma_chan);
-    spin_unlock(&inst->smi_inst->transaction_lock);
     
     //dev_info(inst->dev, "Reader state became idle, terminating smi transaction");
     smi_disable_sync(inst->smi_inst);
@@ -1096,7 +1108,7 @@ static int smi_stream_dev_probe(struct platform_device *pdev)
     inst->writer_waiting_sema = false;
     mutex_init(&inst->read_lock);
     mutex_init(&inst->write_lock);
-    spin_lock_init(&inst->state_lock);
+    mutex_init(&inst->state_lock);
         
     dev_info(inst->dev, "initialised");
     return 0;
