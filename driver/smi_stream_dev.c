@@ -115,6 +115,7 @@ struct bcm2835_smi_dev_instance
     bool transfer_thread_running;
     bool reader_waiting_sema;
     bool writer_waiting_sema;
+    unsigned long open_flag;        // bit 0 set while the device is open
 };
 
 
@@ -819,6 +820,13 @@ static int smi_stream_open(struct inode *inode, struct file *file)
         dev_err(inst->dev, "smi_stream_open: Unknown minor device: %d", dev);		// error here
         return -ENXIO;
     }
+
+    // There is one SMI bus and one set of fifos: a second opener would
+    // replace and later free the buffers the first one is streaming into.
+    if (test_and_set_bit(0, &inst->open_flag))
+    {
+        return -EBUSY;
+    }
     
     // create the data fifo ( N x dma_bounce size )
     // we want this fifo to be deep enough to allow the application react without
@@ -827,6 +835,7 @@ static int smi_stream_open(struct inode *inode, struct file *file)
     if (!inst->rx_fifo_buffer)
     {
         printk(KERN_ERR DRIVER_NAME": error rx_fifo_buffer vmallok failed\n");
+        clear_bit(0, &inst->open_flag);
         return -ENOMEM;
     }
     
@@ -835,6 +844,8 @@ static int smi_stream_open(struct inode *inode, struct file *file)
     {
         printk(KERN_ERR DRIVER_NAME": error tx_fifo_buffer vmallok failed\n");
         vfree(inst->rx_fifo_buffer);
+        inst->rx_fifo_buffer = NULL;
+        clear_bit(0, &inst->open_flag);
         return -ENOMEM;
     }
 
@@ -869,6 +880,8 @@ static int smi_stream_release(struct inode *inode, struct file *file)
     inst->rx_fifo_buffer = NULL;
     inst->tx_fifo_buffer = NULL;
     inst->address_changed = 0;
+
+    clear_bit(0, &inst->open_flag);
 
 	return 0;
 }
