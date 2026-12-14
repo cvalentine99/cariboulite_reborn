@@ -197,6 +197,28 @@ else
 fi
 
 
+# The SMI data bus uses GPIO 14 and 15, which are also the serial port (UART)
+# pins. If the serial port or a serial console is enabled, the kernel cannot
+# give those pins to SMI and /dev/smi never appears.
+printf "${GREEN}5. Serial port (GPIO 14/15) Configuration...  "
+CMDLINE_TXT_PATH="$(dirname "${CONFIG_TXT_PATH}")/cmdline.txt"
+UART_CONFLICT="0"
+if grep -Eq '^[[:space:]]*enable_uart[[:space:]]*=[[:space:]]*1' "${CONFIG_TXT_PATH}"; then
+    UART_CONFLICT="1"
+fi
+if [ -f "${CMDLINE_TXT_PATH}" ] && grep -Eq 'console=(serial0|ttyAMA0|ttyS0)' "${CMDLINE_TXT_PATH}"; then
+    UART_CONFLICT="1"
+fi
+if [ "$UART_CONFLICT" = "1" ]; then
+    printf "${RED}Warning${NC}\n"
+    printf "${RED}The serial port is enabled and shares GPIO 14/15 with the CaribouLite data bus${NC}\n"
+    printf "${RED}Please set 'enable_uart=0' in ${CONFIG_TXT_PATH} and remove any 'console=serial0,...' entry from ${CMDLINE_TXT_PATH}${NC}\n"
+    ERROR="1"
+else
+    printf "${CYAN}OK :)${NC}\n"
+fi
+
+
 if [ "$ERROR" = "1" ]; then
     printf "\n[  7  ] ${RED}Installation errors occured.${NC}\n\n\n"
 else
