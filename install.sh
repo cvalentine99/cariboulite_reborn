@@ -34,8 +34,8 @@ sudo apt-get -y install swig avahi-daemon libavahi-client-dev python3-distutils 
 # In ubuntu we need to grant access to gpiomem
 if grep -iq "NAME=\"Ubuntu\"" /etc/os-release; then
 	sudo apt-get install rpi.gpio-common
-	echo "Adding user `whoami` to dialout, root groups"
-	sudo usermod -aG dialout,root "${USER}"
+	echo "Adding user `whoami` to the dialout group"
+	sudo usermod -aG dialout "${USER}"
 fi
 
 sudo depmod -a
