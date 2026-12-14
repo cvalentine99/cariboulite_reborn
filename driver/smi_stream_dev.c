@@ -110,6 +110,7 @@ struct bcm2835_smi_dev_instance
     wait_queue_head_t poll_event;
     uint32_t current_read_chunk;
     uint32_t counter_missed;
+    atomic_t rx_dropped_chunks;     // rx chunks dropped since last read by userspace
     bool readable;
     bool writeable;
     bool transfer_thread_running;
@@ -294,6 +295,7 @@ static int set_state(smi_stream_state_en new_state)
             mutex_lock(&inst->read_lock);
             kfifo_reset(&inst->rx_fifo);
             mutex_unlock(&inst->read_lock);
+            atomic_set(&inst->rx_dropped_chunks, 0);
 
             ret = transfer_thread_init(inst, DMA_DEV_TO_MEM, stream_smi_read_dma_callback);
         }
@@ -579,6 +581,18 @@ static long smi_stream_ioctl(struct file *file, unsigned int cmd, unsigned long 
         break;
     }
     //-------------------------------
+    case SMI_STREAM_IOC_GET_RX_DROPPED:
+    {
+        // read-and-clear: number of rx chunks (each DMA_BOUNCE_BUFFER_SIZE/4
+        // bytes) dropped because the rx fifo was full
+        uint32_t dropped = (uint32_t)atomic_xchg(&inst->rx_dropped_chunks, 0);
+        if (copy_to_user((void __user *)arg, &dropped, sizeof(dropped)))
+        {
+            ret = -EFAULT;
+        }
+        break;
+    }
+    //-------------------------------
     default:
         dev_err(inst->dev, "invalid ioctl cmd: %d", cmd);
         ret = -ENOTTY;
@@ -613,12 +627,10 @@ static void stream_smi_read_dma_callback(void *param)
     }
     else
     {
+        // the reader is not keeping up: this chunk of samples is lost
         inst->counter_missed++;
-    }
-    
-    if(!(inst->current_read_chunk % 100 ))
-    {
-        dev_info(inst->dev,"init programmed read. missed: %u, sema %u",inst->counter_missed,smi_inst->bounce.callback_sem.count);
+        atomic_inc(&inst->rx_dropped_chunks);
+        dev_warn_ratelimited(inst->dev, "rx fifo full, dropped a chunk (%u since stream start)", inst->counter_missed);
     }
     
     up(&smi_inst->bounce.callback_sem);
@@ -953,7 +965,7 @@ static unsigned int smi_stream_poll(struct file *filp, struct poll_table_struct 
         mask |= ( POLLIN | POLLRDNORM );
     }
     
-    if (!kfifo_is_full(&inst->rx_fifo))
+    if (!kfifo_is_full(&inst->tx_fifo))
     {
         //dev_info(inst->dev, "poll_wait result => writeable=%d", inst->writeable);
         inst->writeable = false;
