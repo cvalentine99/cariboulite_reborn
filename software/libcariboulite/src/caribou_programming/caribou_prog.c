@@ -148,11 +148,12 @@ static int caribou_prog_configure_prepare(caribou_prog_st *dev)
 	ZF_LOGD("RESET low, Waiting for CDONE low");
 	ct = LATTICE_ICE40_TO_COUNT;
 
-	while(io_utils_read_gpio(dev->cdone_pin)==1 && ct--)
+	while(io_utils_read_gpio(dev->cdone_pin)==1 && ct > 0)
 	{
-		asm volatile ("nop");
+		ct--;
+		io_utils_usleep(10);
 	}
-	if (!ct)
+	if (io_utils_read_gpio(dev->cdone_pin)==1)
 	{
 		ZF_LOGE("CDONE didn't fall during RESET='0'");
 		return -1;
@@ -193,7 +194,16 @@ static int caribou_prog_configure_finish(caribou_prog_st *dev)
 
 	ct = LATTICE_ICE40_TO_COUNT;
     int count = 0;
-	while((caribou_prog_check_if_programmed(dev)==0 && ct--) || count++ < 4)
+	// clock until CDONE rises, but give up after LATTICE_ICE40_TO_COUNT bytes
+	while(caribou_prog_check_if_programmed(dev)==0 && ct > 0)
+	{
+		ct--;
+		io_utils_spi_transmit(dev->io_spi, dev->io_spi_handle,
+								&byte, &rxbyte, 1, io_utils_spi_write);
+	}
+
+	// then the same four extra bytes of clocks as before
+	for (count = 0; count < 4; count++)
 	{
 		io_utils_spi_transmit(dev->io_spi, dev->io_spi_handle,
 								&byte, &rxbyte, 1, io_utils_spi_write);

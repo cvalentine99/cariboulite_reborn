@@ -183,7 +183,8 @@ int caribou_fpga_program_to_fpga(caribou_fpga_st* dev, unsigned char *buffer, si
         	return -1;
 		}
 
-        while (prog_retries--)
+        bool programmed = false;
+        while (prog_retries-- > 0)
         {
             if (caribou_prog_configure_from_buffer(&dev->prog_dev, buffer, len) != 0)
             {
@@ -196,10 +197,11 @@ int caribou_fpga_program_to_fpga(caribou_fpga_st* dev, unsigned char *buffer, si
             caribou_fpga_get_status(dev, NULL);
             if (dev->status == caribou_fpga_status_operational)
             {
+                programmed = true;
                 break;
             }  
         }
-        if (prog_retries == 0)
+        if (!programmed)
         {
             ZF_LOGE("Programming failed");
             return -1;
