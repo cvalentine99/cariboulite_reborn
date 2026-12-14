@@ -835,6 +835,19 @@ cariboulite_ext_ref_freq_en cariboulite_radio_find_best_ref_freq(double f)
 #define FREQ_IN_ISM_24G_RANGE(f)  ((f)>=CARIBOULITE_2G4_MIN&&(f)<=CARIBOULITE_2G4_MAX)
 
 //=========================================================================
+// A failed tune must stop the stream, but it must not forget that the caller
+// wanted the channel active: activate_channel() stores its argument in
+// radio->active, and set_frequency() re-activates with that value at the end
+// of the next successful tune. Without restoring it, one bad frequency left
+// the channel idle on every later, valid frequency.
+static void cariboulite_radio_deactivate_after_tune_failure(cariboulite_radio_state_st* radio)
+{
+    bool was_active = radio->active;
+    cariboulite_radio_activate_channel(radio, radio->channel_direction, false);
+    radio->active = was_active;
+}
+
+//=========================================================================
 int cariboulite_radio_set_frequency(cariboulite_radio_state_st* radio, 
 									bool break_before_make,
 									double *freq)
@@ -872,7 +885,7 @@ int cariboulite_radio_set_frequency(cariboulite_radio_state_st* radio,
         else
         {
             ZF_LOGE("Unsupported frequency for the ISM S1G channel - %.2f Hz, deactivating channel", f_rf);
-            cariboulite_radio_activate_channel(radio, radio->channel_direction, false);
+            cariboulite_radio_deactivate_after_tune_failure(radio);
             return -1;
         }
     }
@@ -903,7 +916,7 @@ int cariboulite_radio_set_frequency(cariboulite_radio_state_st* radio,
         else
         {
             ZF_LOGE("Unsupported frequency for the ISM HiF channel - %.2f Hz, deactivating channel", f_rf);
-            cariboulite_radio_activate_channel(radio, radio->channel_direction, false);
+            cariboulite_radio_deactivate_after_tune_failure(radio);
             return -1;
         }
 	}
@@ -989,7 +1002,7 @@ int cariboulite_radio_set_frequency(cariboulite_radio_state_st* radio,
         else
         {
             ZF_LOGE("Unsupported frequency for 6GHz channel - %.2f Hz, deactivating channel", f_rf);
-            cariboulite_radio_activate_channel(radio, radio->channel_direction, false);
+            cariboulite_radio_deactivate_after_tune_failure(radio);
             return -1;
         }
 
@@ -1032,7 +1045,7 @@ int cariboulite_radio_set_frequency(cariboulite_radio_state_st* radio,
         {
             if (!radio->lo_pll_locked) ZF_LOGE("PLL MIXER failed to lock LO frequency (%.2f Hz), deactivating", lo_act_freq);
             if (!radio->modem_pll_locked) ZF_LOGE("PLL MODEM failed to lock IF frequency (%.2f Hz), deactivating", modem_act_freq);
-            cariboulite_radio_activate_channel(radio, radio->channel_direction, false);
+            cariboulite_radio_deactivate_after_tune_failure(radio);
             return -1;
         }
 
