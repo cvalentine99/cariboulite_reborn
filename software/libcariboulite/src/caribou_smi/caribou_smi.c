@@ -339,42 +339,28 @@ static int caribou_smi_rx_data_analyze(caribou_smi_st* dev,
         //  [31:30] [   29:17   ]   [ 16  ]     [ 15:14 ]   [   13:1    ]   [   0   ]
         //  [ '10'] [ I sample  ]   [ '0' ]     [  '01' ]   [  Q sample ]   [  'S'  ]
 
-        if (channel != caribou_smi_channel_2400)
-        {   /* S1G */
-            for (i = 0; i < actual_length / CARIBOU_SMI_BYTES_PER_SAMPLE; i++)
-            {
-                uint32_t s = /*__builtin_bswap32*/(actual_samples[i]);
+        // S1G: the word carries Q in bits 13:1 and I in bits 29:17.
+        // HiF: the two fields are exchanged when dev->invert_iq is set. That
+        // was hard-coded before; the flag defaults to true and every HiF
+        // tuning range sets it to true, so behaviour is unchanged until a
+        // range is given a different value (see cariboulite_radio.c).
+        bool swap_iq = (channel == caribou_smi_channel_2400) && dev->invert_iq;
 
-                if (meta_offset) meta_offset[i].sync = s & 0x00000001;
-                if (cmplx_vec)
-                {
-                    s >>= 1;
-	                cmplx_vec[i].q = s & 0x00001FFF; s >>= 13;
-	                s >>= 3;
-	                cmplx_vec[i].i = s & 0x00001FFF; s >>= 13;
-					
-					if (cmplx_vec[i].i >= (int16_t)0x1000) cmplx_vec[i].i -= (int16_t)0x2000;
-                	if (cmplx_vec[i].q >= (int16_t)0x1000) cmplx_vec[i].q -= (int16_t)0x2000;
-                }
-            }
-        }
-        else
-        {   /* HiF */
-            for (i = 0; i < actual_length / CARIBOU_SMI_BYTES_PER_SAMPLE; i++)
-            {
-                uint32_t s = /*__builtin_bswap32*/(actual_samples[i]);
+        for (i = 0; i < actual_length / CARIBOU_SMI_BYTES_PER_SAMPLE; i++)
+        {
+            uint32_t s = /*__builtin_bswap32*/(actual_samples[i]);
 
-                if (meta_offset) meta_offset[i].sync = s & 0x00000001;
-                if (cmplx_vec)
-                {   
-				 	s >>= 1;
-	                cmplx_vec[i].i = s & 0x00001FFF; s >>= 13;
-	                s >>= 3;
-	                cmplx_vec[i].q = s & 0x00001FFF; s >>= 13;
-					
-					if (cmplx_vec[i].i >= (int16_t)0x1000) cmplx_vec[i].i -= (int16_t)0x2000;
-                	if (cmplx_vec[i].q >= (int16_t)0x1000) cmplx_vec[i].q -= (int16_t)0x2000;
-                }
+            if (meta_offset) meta_offset[i].sync = s & 0x00000001;
+            if (cmplx_vec)
+            {
+                int16_t lo = (s >> 1) & 0x1FFF;     // bits 13:1
+                int16_t hi = (s >> 17) & 0x1FFF;    // bits 29:17
+
+                if (lo >= (int16_t)0x1000) lo -= (int16_t)0x2000;
+                if (hi >= (int16_t)0x1000) hi -= (int16_t)0x2000;
+
+                cmplx_vec[i].i = swap_iq ? lo : hi;
+                cmplx_vec[i].q = swap_iq ? hi : lo;
             }
         }
 
@@ -573,7 +559,7 @@ int caribou_smi_init(caribou_smi_st* dev,
     memset(&dev->debug_data, 0, sizeof(caribou_smi_debug_data_st));
 
     dev->debug_mode = caribou_smi_none;
-    dev->invert_iq = false;
+    dev->invert_iq = true;      // matches the previous hard-coded HiF decode
     dev->rx_dropped_supported = true;
     dev->sample_rate = CARIBOU_SMI_SAMPLE_RATE;
     dev->initialized = 1;
