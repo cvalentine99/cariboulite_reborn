@@ -574,6 +574,7 @@ int caribou_smi_init(caribou_smi_st* dev,
 
     dev->debug_mode = caribou_smi_none;
     dev->invert_iq = false;
+    dev->rx_dropped_supported = true;
     dev->sample_rate = CARIBOU_SMI_SAMPLE_RATE;
     dev->initialized = 1;
 
@@ -769,6 +770,26 @@ size_t caribou_smi_get_native_batch_samples(caribou_smi_st* dev)
 }
 
 //=========================================================================
+// Number of RX chunks the kernel driver dropped (rx fifo full) since the last
+// call; the driver clears its counter on read. Returns 0 when nothing was
+// lost or when the loaded driver is too old to report it.
+int caribou_smi_get_rx_dropped(caribou_smi_st* dev)
+{
+    uint32_t dropped = 0;
+
+    if (!dev) return 0;
+    if (!dev->initialized || !dev->rx_dropped_supported) return 0;
+
+    if (ioctl(dev->filedesc, SMI_STREAM_IOC_GET_RX_DROPPED, &dropped) != 0)
+    {
+        // older driver without this ioctl: stop asking
+        dev->rx_dropped_supported = false;
+        return 0;
+    }
+    return (int)dropped;
+}
+
+//=========================================================================
 int caribou_smi_flush_fifo(caribou_smi_st* dev)
 {
     if (!dev) return -1;
@@ -780,4 +801,4 @@ int caribou_smi_flush_fifo(caribou_smi_st* dev)
         return -1;
     }
     return 0;
-}
+}

@@ -593,6 +593,18 @@ int cariboulite_radio_read_samples(cariboulite_radio_state_st* radio,
                             cariboulite_sample_complex_int16* buffer,
                             cariboulite_sample_meta* metadata,
                             size_t length);
+
+/**
+ * @brief Get and clear the dropped-chunk count
+ *
+ * The kernel driver drops a whole chunk of RX samples when its fifo is full
+ * (the application is reading too slowly). This returns how many chunks were
+ * dropped since the previous call.
+ *
+ * @param radio a pre-allocated radio state structure
+ * @return number of dropped chunks; 0 if none or if the driver cannot report it
+ */
+int cariboulite_radio_get_rx_dropped(cariboulite_radio_state_st* radio);
                             
 /**
  * @brief Write samples

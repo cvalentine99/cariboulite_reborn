@@ -76,6 +76,7 @@ typedef struct
     uint8_t *write_temp_buffer;
     
     bool invert_iq;
+    bool rx_dropped_supported;      // driver has SMI_STREAM_IOC_GET_RX_DROPPED
 
 	// debugging
 	caribou_smi_debug_mode_en debug_mode;
@@ -104,9 +105,10 @@ size_t caribou_smi_get_native_batch_samples(caribou_smi_st* dev);
 void caribou_smi_setup_ios(caribou_smi_st* dev);
 void caribou_smi_set_sample_rate(caribou_smi_st* dev, uint32_t sample_rate);
 int caribou_smi_flush_fifo(caribou_smi_st* dev);
+int caribou_smi_get_rx_dropped(caribou_smi_st* dev);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif // __CARIBOU_SMI_H__
+#endif // __CARIBOU_SMI_H__

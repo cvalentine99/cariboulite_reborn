@@ -1255,6 +1255,12 @@ int cariboulite_radio_get_cw_outputs(cariboulite_radio_state_st* radio, bool *lo
 //=========================================================================
 // I/O Functions
 //=========================================================================
+int cariboulite_radio_get_rx_dropped(cariboulite_radio_state_st* radio)
+{
+    return caribou_smi_get_rx_dropped(&radio->sys->smi);
+}
+
+//=========================================================================
 int cariboulite_radio_read_samples(cariboulite_radio_state_st* radio,
                             cariboulite_sample_complex_int16* buffer,
                             cariboulite_sample_meta* metadata,

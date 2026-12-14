@@ -1,6 +1,7 @@
 #include "Cariboulite.hpp"
 #include <Iir.h>
 #include <byteswap.h>
+#include <SoapySDR/Errors.h>
 #include <chrono>
 
 
@@ -262,17 +263,35 @@ int SoapySDR::Stream::Read(cariboulite_sample_complex_int16 *buffer, size_t num_
     #if USE_ASYNC
         return rx_queue->get(buffer, num_samples, timeout_us);
     #else                                                        // caribou_smi_sample_meta not defined...
-        int ret = cariboulite_radio_read_samples(radio, buffer, (cariboulite_sample_meta*)meta, num_samples);
-        if (ret < 0)
+        // The kernel driver drops whole chunks when its fifo is full. Tell
+        // the application once per event, as the Soapy contract requires,
+        // so a gap in the samples is never silent.
+        if (cariboulite_radio_get_rx_dropped(radio) > 0)
         {
-            if (ret == -1)
-            {
-                printf("reader thread failed to read SMI!\n");
-                ret = 0;
-            }
+            return SOAPY_SDR_OVERFLOW;
+        }
+
+        int ret = cariboulite_radio_read_samples(radio, buffer, (cariboulite_sample_meta*)meta, num_samples);
+        if (ret == -1)
+        {
+            // read() or poll() on /dev/smi failed
+            return SOAPY_SDR_STREAM_ERROR;
+        }
+        else if (ret == -3)
+        {
+            // the sample-word alignment could not be found in the data
+            return SOAPY_SDR_CORRUPTION;
+        }
+        else if (ret < 0)
+        {
             // a special case for debug streams which are not
             // taken care of in the soapy front-end (ret = -2)
-            ret = 0;
+            return 0;
+        }
+        else if (ret == 0)
+        {
+            // no data within the timeout (also the case while inactive)
+            return SOAPY_SDR_TIMEOUT;
         }
         return ret;
     #endif //USE_ASYNC
