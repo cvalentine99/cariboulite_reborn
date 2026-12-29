@@ -502,6 +502,8 @@ int io_utils_spi_remove_chip(io_utils_spi_st* dev, int chip_handle)
         spi_free(&dev->chips[chip_handle].hard_dev.spidev);
     }
     dev->chips[chip_handle].initialized = 0;
+    // The next chip may get this slot. Forget it, so that the pins are set up again
+    if (dev->current_chip == &dev->chips[chip_handle]) dev->current_chip = NULL;
     dev->num_of_chips -= 1;
     pthread_mutex_unlock(&dev->mtx);
     return 0;
