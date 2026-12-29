@@ -17,7 +17,6 @@ add_compile_options(-Wall -Wextra -Wno-unused-variable -Wno-missing-braces)
 # ------------------------------------
 set(SOURCES_LIB src/cariboulite.c src/cariboulite_setup.c src/cariboulite_events.c src/cariboulite_radio.c)
 set(TARGET_LINK_LIBS    datatypes
-                        production_utils
                         caribou_fpga
                         at86rf215
                         rffc507x
