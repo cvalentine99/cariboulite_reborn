@@ -66,8 +66,6 @@ void receivedSamples(CaribouLiteRadio* radio, const std::complex<float>* samples
 // Main entry
 int main ()
 {
-    std::complex<float>* samples = new std::complex<float>[128*1024];
-
     // try detecting the board before getting the instance
     detectBoard();
 
@@ -119,14 +117,18 @@ int main ()
     s1g->SetRxSampleRate(2000000);
     s1g->StartReceiving();
 
+    // one read can return at most one native buffer (its size depends on the board)
+    size_t num_samples = s1g->GetNativeMtuSample();
+    std::complex<float>* samples = new std::complex<float>[num_samples];
+
     int num_buffers = 10;
     while (num_buffers--)
     {
         //s1g->FlushBuffers();
-        int ret = s1g->ReadSamples(samples, (1<<16));
+        int ret = s1g->ReadSamples(samples, num_samples);
         if (ret > 0)
         {
-            std::cout << "Radio: " << hif->GetRadioName() << " Received " << std::dec << ret << " samples"
+            std::cout << "Radio: " << s1g->GetRadioName() << " Received " << std::dec << ret << " samples"
                       << "RSSI: " << RSSI(samples, ret) << " dBm" << std::endl;
         }
     }

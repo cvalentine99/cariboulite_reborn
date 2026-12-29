@@ -106,8 +106,8 @@ float RSSI(const std::complex<float>* signal, size_t num_of_samples)
     float sum_of_squares = 0.0f;
     for (size_t i = 0; i < num_of_samples && i < num_of_samples; ++i)
     {
-        float vrms = std::norm(signal[i]);
-        sum_of_squares += vrms * vrms / 100.0;
+        // std::norm is already the squared magnitude
+        sum_of_squares += std::norm(signal[i]) / 100.0;
     }
 
     float mean_of_squares = sum_of_squares / num_of_samples;

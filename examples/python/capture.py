@@ -1,15 +1,13 @@
 #-----------------------
 #		IMPORTS
 #-----------------------
-from PySimpleGUI.PySimpleGUI import Canvas, Column
-from PySimpleGUI import Window, WIN_CLOSED, Slider, Button, theme, Text, Radio, Image, InputText, Canvas
+from PySimpleGUI import Window, WIN_CLOSED, Slider, Button, theme, Text, Radio, Image, InputText, Canvas, Column
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 import numpy as np
-from numpy.lib.arraypad import pad
 import time
 import SoapySDR
-from SoapySDR import SOAPY_SDR_RX, SOAPY_SDR_TX, SOAPY_SDR_CS16
+from SoapySDR import SOAPY_SDR_RX, SOAPY_SDR_CS16, SOAPY_SDR_OVERFLOW
 
 #-------------------------
 #			GUI
@@ -91,6 +89,18 @@ def setup_receiver(sdr, freq_hz):
 def update_receiver_freq(sdr, stream, freq_hz):
     sdr.setFrequency(SOAPY_SDR_RX, 0, freq_hz)
 
+# One read may return fewer samples than asked for, so read until we have them all
+def read_all(sdr, stream, buff, num_samples):
+    got = 0
+    while got < num_samples:
+        sr = sdr.readStream(stream, [buff[2*got:]], num_samples - got, timeoutUs=int(5e6))
+        if sr.ret == SOAPY_SDR_OVERFLOW:    # some samples were lost before this read
+            continue
+        if sr.ret <= 0:
+            return sr.ret
+        got += sr.ret
+    return got
+
 class Toolbar(NavigationToolbar2Tk):
     def __init__(self, *args, **kwargs):
         super(Toolbar, self).__init__(*args,**kwargs)
@@ -141,14 +151,13 @@ def main():
             sdr.activateStream(rx_stream)
             
             for ii in range(10):
-                sr = sdr.readStream(rx_stream, [rx_buff], N, timeoutUs=int(5e6))
+                rc = read_all(sdr, rx_stream, rx_buff, N)
                 
-            sr = sdr.readStream(rx_stream, [rx_buff], N, timeoutUs=int(5e6))
-            if (sr.ret != N):
-                    print("Error Reading Samples from Device (error code = %d)!" % sr.ret)
-                    continue;
-                    
+            rc = read_all(sdr, rx_stream, rx_buff, N)
             sdr.deactivateStream(rx_stream)
+            if (rc != N):
+                    print("Error Reading Samples from Device (error code = %d)!" % rc)
+                    continue;
 
             s_real = rx_buff[::2].astype(np.float32)
             s_imag = rx_buff[1::2].astype(np.float32)

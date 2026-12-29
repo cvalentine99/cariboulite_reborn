@@ -1,9 +1,9 @@
+// Sending your own samples does not work in this version of CaribouLite, on any
+// board. This example shows how a program sees the refusal. It does not transmit.
 #include <iostream>
 #include <string>
 #include <CaribouLite.hpp>
-#include <thread>
-#include <complex>
-#include <cmath>
+#include <exception>
 
 // Print Board Information
 void printInfo(CaribouLite& cl)
@@ -33,30 +33,11 @@ void detectBoard()
 }
 
 
-// Rx Callback (async)
-void receivedSamples(CaribouLiteRadio* radio, const std::complex<float>* samples, CaribouLiteMeta* sync, size_t num_samples)
-{   
-    std::cout << "Radio: " << radio->GetRadioName() << " Received " << std::dec << num_samples << " samples" << std::endl;   
-}
-
-// Tx buffer generation
-void generateCwWave(float freq, float sample_rate, std::complex<float>* samples, size_t num_samples)
-{
-    // angular frequency
-    float omega = 2.0f * M_PI * freq;
-    
-    for (int i = 0; i < num_samples; ++i)
-    {
-        float t = (float)(i) / sample_rate;
-        float I = cos(omega * t);
-        float Q = sin(omega * t);
-        samples[i] = std::complex<float>(I, Q);
-    }
-}
-
 // Main entry
 int main ()
 {
+    std::cout << "Sending samples does not work in this version of CaribouLite" << std::endl;
+    
     // try detecting the board before getting the instance
     detectBoard();
     
@@ -89,53 +70,17 @@ int main ()
     }
     
     /********************************************************************************/
-    /* TRANSMITTING CW                                                              */
-    /********************************************************************************/
-    /*try
-    {
-        s1g->SetFrequency(900000000);
-    }
-    catch (...)
-    {
-        std::cout << "The specified freq couldn't be used" << std::endl;
-    }
-    s1g->SetTxPower(0);
-    s1g->SetTxBandwidth(1e6);
-    s1g->SetTxSampleRate(4e6);
-    s1g->StartTransmittingCw();
-    
-    std::this_thread::sleep_for(std::chrono::milliseconds(5000));
-    s1g->StopTransmitting();*/
-    
-    /********************************************************************************/
     /* TRANSMITTING                                                                 */
     /********************************************************************************/
-    std::complex<float>* samples = new std::complex<float>[s1g->GetNativeMtuSample()];
-    generateCwWave(500e3, 4e6, samples, s1g->GetNativeMtuSample());
-    
     try
     {
-        s1g->SetFrequency(900000000);
+        s1g->StartTransmitting();
+        s1g->StopTransmitting();
     }
-    catch (...)
+    catch (const std::exception& e)
     {
-        std::cout << "The specified freq couldn't be used" << std::endl;
+        std::cout << "StartTransmitting: " << e.what() << std::endl;
     }
-    s1g->SetTxPower(0);
-    s1g->SetTxBandwidth(1e6);
-    s1g->SetTxSampleRate(4e6);
-    s1g->StartTransmitting();
     
-    for (int i = 0; i < 18; i++)
-    {
-        printf("buffer #%d\n", i);
-        s1g->WriteSamples(samples, s1g->GetNativeMtuSample());
-    }
-    std::this_thread::sleep_for(std::chrono::milliseconds(10000));
-    
-    s1g->StopTransmitting();
-    
-    delete [] samples;
-    
-    return 0;
+    return 1;
 }

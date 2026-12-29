@@ -1,10 +1,8 @@
-from PySimpleGUI.PySimpleGUI import Canvas, Column
-from PySimpleGUI import Window, WIN_CLOSED, Slider, Button, theme, Text, Radio, Image, InputText, Canvas
 import numpy as np
 import matplotlib.pyplot as plt
 import time
 import SoapySDR
-from SoapySDR import SOAPY_SDR_RX, SOAPY_SDR_TX, SOAPY_SDR_CS16
+from SoapySDR import SOAPY_SDR_RX, SOAPY_SDR_CS16, SOAPY_SDR_OVERFLOW
 
 """
  Build a dictionaly of parameters
@@ -42,6 +40,19 @@ def SetupReceiver(sdr, params):
     return sdr.setupStream(SOAPY_SDR_RX, SOAPY_SDR_CS16, [params["RxChannel"]])  # Setup data stream
 
 
+# One read may return fewer samples than asked for, so read until we have them all
+def read_all(sdr, stream, buff, num_samples):
+    got = 0
+    while got < num_samples:
+        sr = sdr.readStream(stream, [buff[2*got:]], num_samples - got, timeoutUs=int(5e6))
+        if sr.ret == SOAPY_SDR_OVERFLOW:    # some samples were lost before this read
+            continue
+        if sr.ret <= 0:
+            return sr.ret
+        got += sr.ret
+    return got
+
+
 """
  Main
 """
@@ -58,11 +69,10 @@ if __name__ == "__main__":
     
     # Read samples into buffer
     for ii in range(1,10):
-        sr = sdr.readStream(rxStream, [samples], params["NumOfComplexSample"], timeoutUs=int(5e6))
-        rc = sr.ret
+        rc = read_all(sdr, rxStream, samples, params["NumOfComplexSample"])
         if (rc != params["NumOfComplexSample"]):
             print("Error Reading Samples from Device (error code = %d)!" % rc)
-            exit
+            raise SystemExit(1)
     
     # convert to float complex
     I = samples[::2].astype(np.float32)

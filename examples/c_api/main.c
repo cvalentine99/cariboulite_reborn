@@ -15,7 +15,7 @@ int main ()
     else
     {
         printf("No board detection, Exiting\n");
-        return 0;
+        return 1;
     }
 
     // library version
@@ -23,7 +23,11 @@ int main ()
     printf("Version: %02d.%02d.%02d\n", version.major_version, version.minor_version, version.revision);
 
     // init
-    cariboulite_init(false, cariboulite_log_level_none);
+    if (cariboulite_init(false, cariboulite_log_level_none) != 0)
+    {
+        printf("CaribouLite initialization failed, Exiting\n");
+        return 1;
+    }
 
     // board serial number
     serial_number = cariboulite_get_sn();

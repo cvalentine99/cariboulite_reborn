@@ -1,12 +1,6 @@
-# PySimpleGUI
-from PySimpleGUI.PySimpleGUI import Canvas, Column
-from PySimpleGUI import Window, WIN_CLOSED, Slider, Button, theme, Text, Radio, Image, InputText, Canvas
-
 # Numpy
 import matplotlib.pyplot as plt
-from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 import numpy as np
-from numpy.lib.arraypad import pad
 
 # System
 import time
@@ -41,7 +35,7 @@ rx_buff = np.empty(2 * N, np.int16)  # Create memory buffer for data stream
 freq = 915e6
 
 #  Initialize Soapy
-sdr = SoapySDR.Device(dict(driver="CaribouLite"))
+sdr = SoapySDR.Device(dict(driver="Cariboulite", channel="S1G"))
 rx_stream = setup_receiver(sdr, rx_chan, freq)
 sdr.activateStream(rx_stream)
 
@@ -50,7 +44,7 @@ sr = sdr.readStream(rx_stream, [rx_buff], N, timeoutUs=int(5e6))
 rc = sr.ret
 if (rc != N):
     print("Error Reading Samples from Device (error code = %d)!" % rc)
-    exit
+    raise SystemExit(1)
 
 s_real = rx_buff[::2].astype(np.float32)
 s_imag = rx_buff[1::2].astype(np.float32)

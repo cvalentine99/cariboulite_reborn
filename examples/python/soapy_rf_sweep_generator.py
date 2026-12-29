@@ -5,15 +5,16 @@
 #	  by K7MDL March 7, 2024
 #	  derived from soapy_synth.py example program
 #	  requires PySimpleGUI - use pip to download anmd install the package
+#   WARNING: "Activate" transmits a real radio carrier until you switch it off
+#   or exit. Use a dummy load, and check what you may transmit where you live.
 #-------------------------------
 
 #-----------------------
 #		IMPORTS
 #-----------------------
 # PySimpleGUI
-from PySimpleGUI.PySimpleGUI import Canvas, Column
 from PySimpleGUI import Window, WIN_CLOSED, Slider, \
-					Button, theme, Text, Radio, Image, InputText, Canvas, Checkbox
+					Button, theme, Text, Radio, Image, InputText, Canvas, Column, Checkbox
 
 # System
 import time
@@ -57,12 +58,13 @@ def create_window():
 		)],
 		[Column(
 		    layout=[				 
-			[Text('Power [dBm]:'), 
+			[Text('Power [dBm, max 14]:'), 
 				InputText(pwr, key='HiFTxPwr', size=(5,1)), 
 				Button("Set Power", size=(10,1))],
 		    ]
 		)],
-		[Button("Activate HiF", size=(10,1)), Checkbox("Active", key="ActiveHiF", default=False)],
+		[Button("Activate HiF", size=(10,1)), Checkbox("Active", key="ActiveHiF", default=False),
+			Text("Transmits a real carrier. Use a dummy load.")],
 		[Button("Exit", size=(10,1)),] 
 	]
 	window = Window("CaribouLite RF Sweep Generator", layout, margins=(10,10), location=(800,800))
@@ -71,10 +73,10 @@ def create_window():
 #-----------------------
 #		SOAPY
 #-----------------------
-def setup_freq_power(sdr, stream, freq_KHz, power=10.0):
+def setup_freq_power(sdr, stream, freq_KHz, power=0.0):
 	sdr.deactivateStream(stream)
 	sdr.setFrequency(SOAPY_SDR_TX, 0, freq_KHz)
-	sdr.setGain(SOAPY_SDR_TX, 0, power+10)
+	sdr.setGain(SOAPY_SDR_TX, 0, power+18)	# a gain of 0 is -18 dBm
 
 def setup_transmitter(sdr, freq_KHz=2304100):
 	stream = sdr.setupStream(SOAPY_SDR_TX, SOAPY_SDR_CS16, [0], dict(CW="1"))
@@ -84,7 +86,10 @@ def setup_transmitter(sdr, freq_KHz=2304100):
 def update_transmitter_freq(sdr, stream, channel, freq_hz):
 	sdr.deactivateStream(stream)
 	sdr.setFrequency(SOAPY_SDR_TX, channel, freq_hz)
-	sdr.activateStream(stream)
+	ret = sdr.activateStream(stream)
+	if ret != 0:
+		print("Could not activate (error code = %d)" % ret)
+	return ret == 0
     
 #-----------------------
 #		MAIN
@@ -149,7 +154,7 @@ def main():
 			if activeHiF:
 				if (freq_KHz > freq_end*1000):
 					freq_KHz = freq_start*1000
-				sdrHiF.activateStream(synthStreamHiF)
+				# only sets it up, the sweep below switches the carrier on
 				setup_freq_power(sdrHiF, synthStreamHiF, freq_KHz, pwr)
 		
 			else:
@@ -162,7 +167,7 @@ def main():
 			freq_KHz = freq_KHz + step_Hz
 			if (freq_KHz > freq_end*1000):
 				freq_KHz = freq_start*1000
-			update_transmitter_freq(sdrHiF, synthStreamHiF, 0, freq_KHz)
+			activeHiF = update_transmitter_freq(sdrHiF, synthStreamHiF, 0, freq_KHz)
 			#print("Sweep Freq: %.2f Hz, Start: %d KHz, End: %d KHz, Step Size: %d, Step Rate: %d, Pwr: %.1f dBm" % (freq_KHz, freq_start, freq_end, step_Hz, step_Rate, pwr))
 
 	sdrHiF.deactivateStream(synthStreamHiF)
@@ -174,7 +179,7 @@ def main():
 freq_start = 2304090
 freq_end = 2304110
 # power is in dBm
-pwr = 14.0
+pwr = 0.0
 #Step Size in Hz
 step_Hz = 500
 #Step Rate in ms

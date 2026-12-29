@@ -1,10 +1,15 @@
+#-------------------------------
+#   CaribouLite Synthesizer: a plain carrier on the S1G and HiF channels
+#   WARNING: "Activate" transmits a real radio carrier until you switch it off
+#   or exit. Use a dummy load, and check what you may transmit where you live.
+#-------------------------------
+
 #-----------------------
 #		IMPORTS
 #-----------------------
 # PySimpleGUI
-from PySimpleGUI.PySimpleGUI import Canvas, Column
 from PySimpleGUI import Window, WIN_CLOSED, Slider, \
-					Button, theme, Text, Radio, Image, InputText, Canvas, Checkbox
+					Button, theme, Text, Radio, Image, InputText, Canvas, Column, Checkbox
 
 # System
 import time
@@ -23,7 +28,7 @@ def create_window():
                 [Text('Lo Channel Frequency [Hz]'), 
 				 InputText('900000000', key='LoFTxFreq'), 
 				 Text('Power [dBm]:'), 
-				 InputText('23', key='LoFTxPwr'), 
+				 InputText('0', key='LoFTxPwr'), 
 				 Button("Set S1G", size=(10,1)), Button("Activate S1G", size=(10,1)), Checkbox("Active", key="ActiveS1G", default=False)],
             ]
         )],
@@ -32,10 +37,11 @@ def create_window():
                 [Text('Hi Channel Frequency [Hz]'), 
 				 InputText('900000000', key='HiFTxFreq'), 
 				 Text('Power [dBm]:'), 
-				 InputText('23', key='HiFTxPwr'), 
+				 InputText('0', key='HiFTxPwr'), 
 				 Button("Set HiF", size=(10,1)), Button("Activate HiF", size=(10,1)), Checkbox("Active", key="ActiveHiF", default=False)],
             ]
         )],
+        [Text("Activate transmits a real carrier. Use a dummy load. The highest power is 14 dBm.")],
         [Button("Exit", size=(10,1))],
     ]
     window = Window("CaribouLite Synthesizer", layout, location=(800,400))
@@ -44,10 +50,16 @@ def create_window():
 #-----------------------
 #		SOAPY
 #-----------------------
-def setup_freq_power(sdr, stream, freq, power=14.0):
+def setup_freq_power(sdr, stream, freq, power=0.0):
 	sdr.deactivateStream(stream)
 	sdr.setFrequency(SOAPY_SDR_TX, 0, freq)
-	sdr.setGain(SOAPY_SDR_TX, 0, power+10)
+	sdr.setGain(SOAPY_SDR_TX, 0, power+18)	# a gain of 0 is -18 dBm
+
+def activate(sdr, stream):
+	ret = sdr.activateStream(stream)
+	if ret != 0:
+		print("Could not activate (error code = %d). Is the other channel active?" % ret)
+	return ret == 0
 
 def setup_transmitter(sdr, freq_hz=900e6):
 	stream = sdr.setupStream(SOAPY_SDR_TX, SOAPY_SDR_CS16, [0], dict(CW="1"))
@@ -97,7 +109,7 @@ def main():
 		elif event == "Activate S1G":
 			activeS1G = not activeS1G
 			if activeS1G:
-				sdrS1G.activateStream(synthStreamS1G)
+				activeS1G = activate(sdrS1G, synthStreamS1G)
 			else:
 				sdrS1G.deactivateStream(synthStreamS1G)
 
@@ -105,7 +117,7 @@ def main():
 		elif event == "Activate HiF":
 			activeHiF = not activeHiF
 			if activeHiF:
-				sdrHiF.activateStream(synthStreamHiF)
+				activeHiF = activate(sdrHiF, synthStreamHiF)
 			else:
 				sdrHiF.deactivateStream(synthStreamHiF)
 
