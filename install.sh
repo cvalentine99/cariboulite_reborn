@@ -252,6 +252,7 @@ else
 fi
 
 if [ "$PI5" = "1" ]; then
+    I2S_STEP=9
     # The overlay in the board's EEPROM is made for SMI and takes the SPI1
     # pins. An empty overlay before all others keeps it from being loaded.
     # Not for older boards: they get /dev/smi from that overlay.
@@ -276,11 +277,11 @@ $(board_config | grep -E '^(dtparam=(.*,)?uart0|dtoverlay=uart0)' | sed 's/^/   
     fi
 
     printf "${GREEN}6. Kernel version...  "
-    if dpkg --compare-versions "$(uname -r | cut -d- -f1 | cut -d+ -f1)" ge 6.18; then
+    if dpkg --compare-versions "$(uname -r | cut -d- -f1 | cut -d+ -f1)" ge 6.18.60; then
         check_ok
     else
-        check_failed "Kernel 6.18 or later is needed, this is $(uname -r)" \
-            "Update the system to kernel 6.18 or later, and restart:
+        check_failed "Kernel 6.18.60 or later is needed, this is $(uname -r)" \
+            "Update the system to kernel 6.18.60 or later, and restart:
       sudo apt update && sudo apt full-upgrade"
     fi
 
@@ -303,6 +304,7 @@ $(board_config | grep -E '^(dtparam=(.*,)?uart0|dtoverlay=uart0)' | sed 's/^/   
       sudo usermod -aG gpio,spi $(id -un)"
     fi
 else
+    I2S_STEP=8
     printf "${GREEN}4. I2C-VC Configuration...  "
     if param_on "i2c_vc|i2c0"; then
         check_ok
@@ -342,6 +344,27 @@ else
     else
         check_ok
     fi
+
+    # From older guides. The HAT brings its own SMI settings.
+    printf "${GREEN}7. Old SMI and SPI settings...  "
+    if overlay_on "smi|smi-dev" || param_on "spi_vc"; then
+        check_failed "Settings from an older guide take pins that the CaribouLite board needs" \
+            "In ${CONFIG_TXT_PATH}, put a '#' in front of:
+$(board_config | grep -E '^(dtoverlay=(smi|smi-dev)([,:]|$)|dtparam=(.*,)?spi_vc)' | sed 's/^/      /')"
+    else
+        check_ok
+    fi
+fi
+
+# I2S sound uses GPIO 18-21, the same pins as SPI1
+printf "${GREEN}${I2S_STEP}. I2S sound...  "
+I2S_OVERLAYS="i2s-.*|hifiberry-.*|iqaudio-.*|googlevoicehat-soundcard|max98357a"
+if param_on "i2s" || overlay_on "$I2S_OVERLAYS"; then
+    check_failed "I2S sound is on, and shares GPIO 18-21 with the CaribouLite modem, FPGA, etc." \
+        "In ${CONFIG_TXT_PATH}, switch I2S off by putting a '#' in front of:
+$(board_config | grep -E "^(dtparam=(.*,)?i2s|dtoverlay=(${I2S_OVERLAYS})([,:]|$))" | sed 's/^/      /')"
+else
+    check_ok
 fi
 
 if [ ${#SETTINGS[@]} = 0 ]; then
