@@ -271,15 +271,13 @@ void rffc507x_calculate_freq_params(double ref_freq_hz, uint8_t lodiv, double fv
 									uint16_t *n, uint16_t *p1nmsb, uint8_t *p1nlsb, double* act_freq_hz)
 {
 	double n_div = fvco / fbkdiv / ref_freq_hz;
-	*n = (uint16_t)(n_div);
 
-	double temp_p1nmsb = ( (double)(1<<16) ) * ( n_div - (double)(*n) );
-	*p1nmsb = (uint16_t)(temp_p1nmsb) & 0xFFFF;
-	*p1nlsb = (uint8_t)( round(( temp_p1nmsb - *p1nmsb ) * ((double)(1<<8)))) & 0xFF;
-	//*p1nlsb = (uint8_t)( (( temp_p1nmsb - *p1nmsb ) * ((double)(1<<8)))) & 0xFF;
-
-	uint32_t n_div24_bit = (uint32_t)(round(n_div * (1<<24))) & 0xFFFFFFFF;
-	//uint32_t n_div24_bit = (uint32_t)((n_div * (1<<24))) & 0xFFFFFFFF;
+	// Round once, as a whole 24-bit fraction, then split it over the registers.
+	// Rounding the low byte by itself lost the carry when it came to 256.
+	uint32_t n_div24_bit = (uint32_t)(round(n_div * (1<<24)));
+	*n = (uint16_t)(n_div24_bit >> 24);
+	*p1nmsb = (uint16_t)((n_div24_bit >> 8) & 0xFFFF);
+	*p1nlsb = (uint8_t)(n_div24_bit & 0xFF);
 
 	if (act_freq_hz) *act_freq_hz = (ref_freq_hz * n_div24_bit * fbkdiv) / ((double)(lodiv) * (double)(1<<24));
 }
