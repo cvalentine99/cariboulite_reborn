@@ -17,6 +17,7 @@ extern "C" {
 
 #include "kernel/bcm2835_smi.h"
 #include "kernel/smi_stream_dev.h"
+#include "caribou_smi_rp1.h"
 
 // DEBUG Information
 typedef enum
@@ -68,6 +69,7 @@ typedef struct
 {
     int initialized;
     int filedesc;
+    caribou_smi_rp1_st* rp1;        // used in place of filedesc on a Pi 5 / CM5
 	size_t native_batch_len;
     uint32_t sample_rate;
     smi_stream_state_en state;

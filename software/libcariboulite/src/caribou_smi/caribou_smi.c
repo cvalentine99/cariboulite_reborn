@@ -29,6 +29,17 @@
 //=========================================================================
 int caribou_smi_set_driver_streaming_state(caribou_smi_st* dev, smi_stream_state_en state)
 {
+    if (dev->rp1)
+    {
+        int res = -1;
+        if (state == smi_stream_idle) res = caribou_smi_rp1_stop(dev->rp1);
+        else if (state == smi_stream_rx_channel_0) res = caribou_smi_rp1_start(dev->rp1, 0);
+        else if (state == smi_stream_rx_channel_1) res = caribou_smi_rp1_start(dev->rp1, 1);
+        else ZF_LOGE("transmitting is not supported on this board");
+        if (res == 0) dev->state = state;
+        return res;
+    }
+
     int ret = ioctl(dev->filedesc, SMI_STREAM_IOC_SET_STREAM_STATUS, state);
     if (ret != 0)
     {
@@ -454,6 +465,8 @@ static int caribou_smi_timeout_read(caribou_smi_st* dev,
                                 size_t len,
                                 uint32_t timeout_num_millisec)
 {
+    if (dev->rp1) return caribou_smi_rp1_read(dev->rp1, buffer, len, timeout_num_millisec);
+
     // try reading the file
     int ret = read(dev->filedesc, buffer, len);
     if (ret <= 0)
@@ -480,6 +493,12 @@ static int caribou_smi_timeout_read(caribou_smi_st* dev,
 //=========================================================================
 void caribou_smi_setup_ios(caribou_smi_st* dev)
 {
+    if (io_utils_is_rp1())
+    {
+        caribou_smi_rp1_setup_ios();
+        return;
+    }
+
 	// setup the addresses
     io_utils_set_gpio_mode(2, io_utils_alt_1);  // addr
     io_utils_set_gpio_mode(3, io_utils_alt_1);  // addr
@@ -517,32 +536,43 @@ int caribou_smi_init(caribou_smi_st* dev,
         return -1;
     }*/
 
-    // open the smi device file
-    // --------------------------------------------
-    int fd = open(smi_file, O_RDWR);
-    if (fd < 0)
+    if (io_utils_is_rp1())
     {
-        ZF_LOGE("couldn't open smi driver file '%s' (%s)", smi_file, strerror(errno));
-        return -1;
+        // no SMI on this board
+        dev->filedesc = -1;
+        dev->rp1 = caribou_smi_rp1_open();
+        if (dev->rp1 == NULL) return -1;
+        dev->native_batch_len = CARIBOU_SMI_RP1_BATCH_LEN;
     }
-    dev->filedesc = fd;
-
-    // Setup the bus I/Os
-    // --------------------------------------------
-    caribou_smi_setup_ios(dev);
-
-    // Retrieve the current settings and modify
-    // --------------------------------------------
-    if (caribou_smi_get_smi_settings(dev, &settings, false) != 0)
+    else
     {
-        caribou_smi_close (dev);
-        return -1;
-    }
+        // open the smi device file
+        // --------------------------------------------
+        int fd = open(smi_file, O_RDWR);
+        if (fd < 0)
+        {
+            ZF_LOGE("couldn't open smi driver file '%s' (%s)", smi_file, strerror(errno));
+            return -1;
+        }
+        dev->filedesc = fd;
 
-    if (caribou_smi_setup_settings(dev, &settings, false) != 0)
-    {
-        caribou_smi_close (dev);
-        return -1;
+        // Setup the bus I/Os
+        // --------------------------------------------
+        caribou_smi_setup_ios(dev);
+
+        // Retrieve the current settings and modify
+        // --------------------------------------------
+        if (caribou_smi_get_smi_settings(dev, &settings, false) != 0)
+        {
+            caribou_smi_close (dev);
+            return -1;
+        }
+
+        if (caribou_smi_setup_settings(dev, &settings, false) != 0)
+        {
+            caribou_smi_close (dev);
+            return -1;
+        }
     }
 
     // Initialize temporary buffers
@@ -573,6 +603,13 @@ int caribou_smi_close (caribou_smi_st* dev)
     // release temporary buffers
     if (dev->read_temp_buffer) free(dev->read_temp_buffer);
     if (dev->write_temp_buffer) free(dev->write_temp_buffer);
+
+    if (dev->rp1)
+    {
+        caribou_smi_rp1_close(dev->rp1);
+        dev->rp1 = NULL;
+        return 0;
+    }
 
     // close smi device file
     return close (dev->filedesc);
@@ -766,6 +803,8 @@ int caribou_smi_get_rx_dropped(caribou_smi_st* dev)
     if (!dev) return 0;
     if (!dev->initialized || !dev->rx_dropped_supported) return 0;
 
+    if (dev->rp1) return (int)caribou_smi_rp1_get_dropped(dev->rp1);
+
     if (ioctl(dev->filedesc, SMI_STREAM_IOC_GET_RX_DROPPED, &dropped) != 0)
     {
         // older driver without this ioctl: stop asking
@@ -780,6 +819,7 @@ int caribou_smi_flush_fifo(caribou_smi_st* dev)
 {
     if (!dev) return -1;
     if (!dev->initialized) return -1;
+    if (dev->rp1) return caribou_smi_rp1_flush(dev->rp1);
     int ret = read(dev->filedesc, NULL, 0);
     if (ret != 0)
     {

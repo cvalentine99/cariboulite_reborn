@@ -30,6 +30,9 @@ sudo apt-get -y install raspberrypi-kernel-headers # raspbian
 sudo apt-get -y install linux-headers-raspi # ubuntu
 sudo apt-get -y install module-assistant pkg-config libncurses5-dev cmake git libzmq3-dev
 sudo apt-get -y install swig avahi-daemon libavahi-client-dev python3-distutils libpython3-dev
+if grep -qz "brcm,bcm2712" /proc/device-tree/compatible 2>/dev/null; then
+	sudo apt-get -y install libpio-dev # sample bus on Pi 5 / CM5
+fi
 
 # In ubuntu we need to grant access to gpiomem
 if grep -iq "NAME=\"Ubuntu\"" /etc/os-release; then

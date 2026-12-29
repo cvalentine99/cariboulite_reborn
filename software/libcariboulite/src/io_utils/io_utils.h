@@ -38,6 +38,8 @@ typedef enum
 } io_utils_alt_en;
 
 int io_utils_setup(void);
+// nonzero on a Pi 5 / CM5, once io_utils_setup has run
+int io_utils_is_rp1(void);
 void io_utils_cleanup(void);
 void io_utils_set_pullupdn(int gpio, io_utils_pull_en pud);
 void io_utils_setup_gpio(int gpio, io_utils_dir_en direction, io_utils_pull_en pud);
