@@ -75,6 +75,11 @@ int caribou_prog_init(caribou_prog_st *dev, io_utils_spi_st* io_spi)
 												0, 
 												0,
 												io_utils_spi_chip_ice40_prog, NULL);
+	if (dev->io_spi_handle < 0)
+	{
+		ZF_LOGE("couldn't add the FPGA programmer to the SPI bus");
+		return -1;
+	}
 
 	dev->initialized = 1;
 

@@ -752,7 +752,7 @@ int caribou_smi_write(caribou_smi_st* dev, caribou_smi_channel_en channel,
     // apply the state
     if (caribou_smi_set_driver_streaming_state(dev, state) != 0)
     {
-		printf("caribou_smi_set_driver_streaming_state -> Failed\n");
+		ZF_LOGE("caribou_smi_set_driver_streaming_state -> Failed");
         return -1;
     }
 

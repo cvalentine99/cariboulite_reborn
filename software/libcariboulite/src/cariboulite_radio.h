@@ -17,6 +17,12 @@ extern "C" {
 #include <stdbool.h>
 
 /**
+ * @brief Failure codes of cariboulite_radio_activate_channel, -1 is any other failure
+ */
+#define CARIBOULITE_RADIO_ERR_NOT_SUPPORTED     (-2)    // sending I/Q samples, which no board can do
+#define CARIBOULITE_RADIO_ERR_BUSY              (-3)    // the other channel is streaming
+
+/**
  * @brief Radio channel direction
  */
 typedef enum
@@ -153,7 +159,8 @@ typedef struct
     struct sys_st_t*               		sys;
     cariboulite_channel_dir_en          channel_direction;
     cariboulite_channel_en              type;
-    bool                                active;
+    bool                                active;             // true only when the activation succeeded
+    bool                                reactivate;         // a failed tune stopped it, the next good one starts it
     bool                                cw_output;
     bool                                lo_output;
  
@@ -536,11 +543,14 @@ int cariboulite_radio_get_frequency(cariboulite_radio_state_st* radio,
  *
  * Activates the Tx / Rx channel according to the "dir" parameter (either Tx or Rx). 
  * If we want to de-activate the channel, "dir" doesn't matter
+ * Only one channel can stream at a time: stop the first one before activating the other.
+ * De-activating a channel doesn't disturb the stream of the other one.
+ * Tx is available only for a CW output (see cariboulite_radio_set_cw_outputs).
  *
  * @param radio a pre-allocated radio state structure
  * @param dir The channel activation direction
  * @param active either true for activation or false for deactivation
- * @return 0 = success, -1 = failure
+ * @return 0 = success, negative = failure (-1 or CARIBOULITE_RADIO_ERR_...)
  */
 int cariboulite_radio_activate_channel(cariboulite_radio_state_st* radio,
                                             cariboulite_channel_dir_en dir,
@@ -552,6 +562,8 @@ int cariboulite_radio_activate_channel(cariboulite_radio_state_st* radio,
  * When we set the CW output, whenever the channel will be activated in Tx
  * direction, the modem shall output a CW signal instead of the regular sample
  * output. The CW frequency will be according to the set frequnecy
+ * The LO output can't be selected at the moment: lo_out is ignored. Check the result with
+ * cariboulite_radio_get_cw_outputs.
  *
  * @param radio a pre-allocated radio state structure
  * @param lo_out setting the LO frequency output directly from the mixer (if 6G)
@@ -609,12 +621,12 @@ int cariboulite_radio_get_rx_dropped(cariboulite_radio_state_st* radio);
 /**
  * @brief Write samples
  *
- * Write to the SMI driver a certain number of samples.
+ * Not supported at the moment: no sample is sent.
  *
  * @param radio a pre-allocated radio state structure
  * @param buffer a pre-allocated buffer of native samples (complex i/q int16)
  * @param length the number of I/Q samples to write
- * @return the number of samples written
+ * @return always CARIBOULITE_RADIO_ERR_NOT_SUPPORTED
  */
 int cariboulite_radio_write_samples(cariboulite_radio_state_st* radio,
                             cariboulite_sample_complex_int16* buffer,

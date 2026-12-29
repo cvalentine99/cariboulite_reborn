@@ -62,6 +62,8 @@ typedef struct
 	int num_of_chips;
 	io_utils_spi_chip_st *current_chip;
 	pthread_mutex_t mtx;
+	int ending;					// the program is ending: only 'ending_thread' may use the bus
+	pthread_t ending_thread;
 	int initialized;
 } io_utils_spi_st;
 
@@ -76,6 +78,8 @@ int io_utils_spi_transmit(io_utils_spi_st* dev, int chip_handle,
 							unsigned char* rx_buf,
 							size_t length,
                             io_utils_spi_dir_en dir);
+// From now on only the calling thread can use the bus, transfers of all others fail
+void io_utils_spi_end_other_threads(io_utils_spi_st* dev);
 void io_utils_spi_print_setup(io_utils_spi_st* dev);
 
 #ifdef __cplusplus

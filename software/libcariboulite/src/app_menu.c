@@ -117,6 +117,26 @@ static void app_self_test(sys_st *sys)
 }
 
 //=================================================
+// Reads one number. A bad entry is dropped with the rest of its line
+static bool read_entry(const char *format, void *value)
+{
+	if (scanf(format, value) == 1) return true;
+	int c;
+	while ((c = getchar()) != EOF && c != '\n');
+	return false;
+}
+
+//=================================================
+// The end of the input leaves the menu: otherwise it would go round forever, with a carrier on
+static bool read_choice(int *choice)
+{
+	if (read_entry("%d", choice)) return true;
+	if (!feof(stdin) && !ferror(stdin)) return false;
+	*choice = app_selection_quit;
+	return true;
+}
+
+//=================================================
 static void fpga_control_io(sys_st *sys)
 {
 	int choice = 0;
@@ -133,7 +153,7 @@ static void fpga_control_io(sys_st *sys)
 					(cfg >> 0) & (0x1 == 1));
 
 		printf("	[1] Toggle LED0\n	[2] Toggle LED1\n	[99] Return to Menu\n	Choice:");
-		if (scanf("%d", &choice) != 1) continue;
+		if (!read_choice(&choice)) continue;
 		switch(choice)
 		{
 			case 1:
@@ -169,7 +189,7 @@ static void fpga_rf_control(sys_st *sys)
 		}
 		printf("	[99] Return to main menu\n");
 		printf("\n	Choose a new mode:    ");
-		if (scanf("%d", &choice) != 1) continue;
+		if (!read_choice(&choice)) continue;
 
 		if (choice == 99) return;
 		if (choice <caribou_fpga_io_ctrl_rfm_low_power || choice >caribou_fpga_io_ctrl_rfm_tx_hipass)
@@ -255,7 +275,7 @@ static void modem_tx_cw(sys_st *sys)
         printf("	[10] Hi Channel increase frequency (5MHz)\n");
 		printf("	[99] Return to Main Menu\n");
 		printf("	Choice: ");
-		if (scanf("%d", &choice) != 1) continue;
+		if (!read_choice(&choice)) continue;
 		
 		switch (choice)
 		{
@@ -263,7 +283,7 @@ static void modem_tx_cw(sys_st *sys)
 			case 1:
 			{
 				printf("	Enter frequency @ Low Channel [Hz]:   ");
-				if (scanf("%lf", &current_freq_lo) != 1) continue;
+				if (!read_entry("%lf", &current_freq_lo)) continue;
 
                 cariboulite_radio_activate_channel(radio_low, cariboulite_channel_dir_tx, false);
 				cariboulite_radio_set_frequency(radio_low, true, &current_freq_lo);
@@ -280,7 +300,7 @@ static void modem_tx_cw(sys_st *sys)
 			case 2:
 			{
 				printf("	Enter frequency @ High Channel [Hz]:   ");
-				if (scanf("%lf", &current_freq_hi) != 1) continue;
+				if (!read_entry("%lf", &current_freq_hi)) continue;
 
                 cariboulite_radio_activate_channel(radio_hi, cariboulite_channel_dir_tx, false);
 				cariboulite_radio_set_frequency(radio_hi, true, &current_freq_hi);
@@ -298,7 +318,7 @@ static void modem_tx_cw(sys_st *sys)
 			case 3:
 			{
 				printf("	Enter power @ Low Channel [dBm]:   ");
-				if (scanf("%f", &current_power_lo) != 1) continue;
+				if (!read_entry("%f", &current_power_lo)) continue;
 
 				cariboulite_radio_set_tx_power(radio_low, current_power_lo);
 				current_power_lo = radio_low->tx_power;
@@ -309,7 +329,7 @@ static void modem_tx_cw(sys_st *sys)
 			case 4:
 			{
 				printf("	Enter power @ High Channel [dBm]:   ");
-				if (scanf("%f", &current_power_hi) != 1) continue;
+				if (!read_entry("%f", &current_power_hi)) continue;
 
 				cariboulite_radio_set_tx_power(radio_hi, current_power_hi);
 				current_power_hi = radio_hi->tx_power;
@@ -401,6 +421,11 @@ static void modem_tx_cw(sys_st *sys)
 			//---------------------------------------------------------
 			case 99: 
 			{
+				// don't leave a carrier on behind the user's back
+				cariboulite_radio_set_cw_outputs(radio_low, false, false);
+				cariboulite_radio_set_cw_outputs(radio_hi, false, false);
+				cariboulite_radio_activate_channel(radio_low, cariboulite_channel_dir_tx, false);
+				cariboulite_radio_activate_channel(radio_hi, cariboulite_channel_dir_tx, false);
 				return;
 			}
 			break;
@@ -545,7 +570,7 @@ static void modem_rx_iq(sys_st *sys)
 		printf("	[99] Return to main menu\n");
 	
 		printf("	Choice: ");
-		if (scanf("%d", &choice) != 1) continue;
+		if (!read_choice(&choice)) continue;
 		
 		switch (choice)
 		{
@@ -663,6 +688,7 @@ static void synthesizer(sys_st *sys)
     
     //cariboulite_radio_set_cw_outputs(radio_hi, false, false);
     //cariboulite_radio_activate_channel(radio_hi, cariboulite_channel_dir_tx, false);
+    cariboulite_own_carrier();
     caribou_fpga_set_io_ctrl_mode (&radio_hi->sys->fpga, 0, caribou_fpga_io_ctrl_rfm_tx_lowpass);
     cariboulite_radio_ext_ref (radio_hi->sys, cariboulite_ext_ref_32mhz);
     rffc507x_set_frequency(&radio_hi->sys->mixer, current_freq);
@@ -677,7 +703,7 @@ static void synthesizer(sys_st *sys)
 		printf("	[99] Return to main menu\n");
 	
 		printf("	Choice: ");
-		if (scanf("%d", &choice) != 1) continue;
+		if (!read_choice(&choice)) continue;
 		
 		switch (choice)
 		{
@@ -685,7 +711,7 @@ static void synthesizer(sys_st *sys)
 			case 1:
 			{   
                 printf("	Enter frequency [Hz]:   ");
-				if (scanf("%lf", &current_freq) != 1) continue;
+				if (!read_entry("%lf", &current_freq)) continue;
                 
                 if (current_freq < 2400e6) caribou_fpga_set_io_ctrl_mode (&radio_hi->sys->fpga, 0, caribou_fpga_io_ctrl_rfm_tx_lowpass);
                 else caribou_fpga_set_io_ctrl_mode (&radio_hi->sys->fpga, 0, caribou_fpga_io_ctrl_rfm_tx_hipass);
@@ -751,7 +777,7 @@ int app_menu(sys_st* sys)
 		printf(" [%d]  %s\n", app_selection_quit, "Quit");
 
 		printf("    Choice:   ");
-		if (scanf("%d", &choice) != 1) continue;
+		if (!read_choice(&choice)) continue;
 
 		if ((app_selection_en)(choice) == app_selection_quit) return 0;
 		for (int i = 0; i < NUM_HANDLES; i++)

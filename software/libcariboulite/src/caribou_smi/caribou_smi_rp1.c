@@ -325,7 +325,7 @@ int caribou_smi_rp1_start(caribou_smi_rp1_st* dev, int channel)
     PIO pio = pio_open(0);
     if (PIO_IS_ERR(pio))
     {
-        ZF_LOGE("couldn't open the PIO (%s)", strerror(-PIO_ERR_VAL(pio)));
+        ZF_LOGE("couldn't open the PIO, /dev/pio0 (%s)", strerror(-PIO_ERR_VAL(pio)));
         caribou_smi_rp1_setup_ios();
         return -1;
     }

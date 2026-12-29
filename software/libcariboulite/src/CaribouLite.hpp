@@ -177,6 +177,7 @@ public:
     void StartReceiving();
     void StartReceivingInternal(size_t samples_per_chunk);
     void StopReceiving(void);
+    // These throw std::runtime_error when they fail. At the moment only the CW can be transmitted
     void StartTransmitting(void);
     void StartTransmittingLo(void);
     void StartTransmittingCw(void);
@@ -262,7 +263,8 @@ public:
     std::string GetHwGuid(void);
     CaribouLiteRadio* GetRadioChannel(CaribouLiteRadio::RadioType ch);
     
-    // Signal Handler
+    // Signal Handler. After the callback the transmitters are switched off and the signal ends
+    // the program, without running any destructors.
     void RegisterSignalHandler(std::function<void(int)> on_signal_caught);
     
     // Static detection and factory

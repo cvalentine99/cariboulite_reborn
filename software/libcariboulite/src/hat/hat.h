@@ -162,6 +162,7 @@ int hat_generate_write_config(hat_st *ee, bool overwrite);
 // HAT functions after configuration is written and system is 
 // restarted. In this stage the sysfs shall contain the hat definitions
 int hat_detect_board(hat_board_info_st *info);
+int hat_is_cariboulite(const hat_board_info_st *info);	// 1 when the detected hat is one of ours
 int hat_detect_from_eeprom(hat_board_info_st *info);
 void hat_print_board_info(hat_board_info_st *info, bool log);
 int serial_from_uuid(char* uuid, uint32_t *serial);

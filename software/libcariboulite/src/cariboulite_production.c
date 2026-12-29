@@ -1000,7 +1000,11 @@ int main(int argc, char *argv[])
 	float i, v, p;
 	production_sequence_st prod = {};
 	
-	cariboulite_init_system_production(&cariboulite_sys);
+	if (cariboulite_init_system_production(&cariboulite_sys) != 0)
+	{
+		ZF_LOGE("Couldn't init the board");
+		return 1;
+	}
 
 	if (production_init(&prod, tests, NUM_OF_TESTS, &cariboulite_sys) != 0)
 	{

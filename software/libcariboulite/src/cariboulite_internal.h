@@ -93,6 +93,7 @@ typedef struct sys_st_t
 	// Radios
 	cariboulite_radio_state_st radio_low;
 	cariboulite_radio_state_st radio_high;
+	cariboulite_radio_state_st *stream_owner;		// the radio that streams its samples, or NULL
 
     // Signals
     signal_handler signal_cb;
@@ -105,6 +106,9 @@ typedef struct sys_st_t
 	int fpga_config_res_state;
 	// Initialization
 	sys_status_en system_status;
+	bool board_locked;
+	int lock_fd;									// valid only when board_locked
+	pid_t lock_pid;									// the process that took the lock
 } sys_st;
 
 #ifdef __cplusplus

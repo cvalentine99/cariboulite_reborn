@@ -130,11 +130,17 @@ int caribou_fpga_init(caribou_fpga_st* dev, io_utils_spi_st* io_spi)
 	dev->io_spi_handle = io_utils_spi_add_chip(dev->io_spi, dev->cs_pin, 1000000, 0, 0,
                         						io_utils_spi_chip_type_fpga_comm,
                                                 &hard_dev_fpga);
+	if (dev->io_spi_handle < 0)
+	{
+		ZF_LOGE("couldn't add the FPGA to the SPI bus");
+		return -1;
+	}
 
 	// Init FPGA programming
     if (caribou_prog_init(&dev->prog_dev, dev->io_spi) < 0)
     {
         ZF_LOGE("ice40 programmer init failed");
+        io_utils_spi_remove_chip(dev->io_spi, dev->io_spi_handle);
         return -1;
     }
 	

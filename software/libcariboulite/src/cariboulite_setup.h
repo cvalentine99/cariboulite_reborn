@@ -62,6 +62,7 @@ typedef enum
     cariboulite_self_test_failed                = 5,
     cariboulite_board_dependent_config_failed   = 6,
     cariboulite_signal_registration_failed      = 7,
+    cariboulite_board_busy                      = -8,   // another program is using the board. Returned as is
 } cariboulite_errors_en;
 
 /**
@@ -114,7 +115,8 @@ void cariboulite_set_log_level(cariboulite_log_level_en lvl);
  *             information explicitely, he can pass here a pre-allocated info structure and
  *             it will be filled with the board information. If this is not needed
  *             user can pass "NULL"
- * @return success / fail codes according to "cariboulite_errors_en"
+ * @return cariboulite_ok, or a negative value on failure: the negated code from
+ *         "cariboulite_errors_en", or cariboulite_board_busy (already negative)
  */
 int cariboulite_init_driver(sys_st *sys, hat_board_info_st *info);
 
@@ -131,7 +133,8 @@ int cariboulite_init_driver(sys_st *sys, hat_board_info_st *info);
  *             information explicitely, he can pass here a pre-allocated info structure and
  *             it will be filled with the board information. If this is not needed
  *             user can pass "NULL"
- * @return success / fail codes according to "cariboulite_errors_en"
+ * @return cariboulite_ok, or a negative value on failure: the negated code from
+ *         "cariboulite_errors_en", or cariboulite_board_busy (already negative)
  */
 int cariboulite_init_driver_minimal(sys_st *sys, hat_board_info_st *info, bool production);
 int cariboulite_init_system_production(sys_st *sys);
@@ -155,12 +158,35 @@ int cariboulite_deinit_system_production(sys_st *sys);
  *                  signal_handler_op_first     => The custom sighandler operates (if present) before the default sig handler
  *                  signal_handler_op_override  => The custom sighandler operates (if present) instead of the default sig handler
  * @param context this void* pointer may contain an app specific handle to be passed to the explicit signal handler.
+ *             The default sig handler switches the transmitters off and ends the program by that
+ *             signal. After a crash (e.g. SIGSEGV) this happens with "override" too.
+ *             Signals that the program handles itself before the init are not caught.
  * @return always 0 (success)
  */
 int cariboulite_setup_signal_handler (sys_st *sys,
                                         signal_handler handler,
                                         signal_handler_operation_en op,
                                         void *context);
+
+/**
+ * @brief End the program because of a signal, from within a signal handler
+ *
+ * Switches both modem channels off (also ends a CW carrier) and lets the signal
+ * do what it does by default. This is also what happens when no handler is registered.
+ */
+void cariboulite_end_by_signal(int signo);
+
+/**
+ * @brief Switch everything off that can transmit, when the program is about to end
+ *
+ * From here on only the calling thread can still control the board.
+ */
+void cariboulite_carriers_off(void);
+
+/**
+ * @brief This process starts a carrier, so it is the one that has to switch it off at its end
+ */
+void cariboulite_own_carrier(void);
 
 
 /**

@@ -394,34 +394,36 @@ int cariboulite_radio_get_rx_sample_rate_flt(cariboulite_radio_state_st* radio, 
 }
 
 //=========================================================================
+// The modem code (0..31) that gives a wanted output power, by the measured curve of each channel
+static int cariboulite_radio_tx_power_code(cariboulite_channel_en type, int *tx_power_dbm)
+{
+	float x;
+	int tx_power_ctrl = 0;
+
+	if (*tx_power_dbm > 14) *tx_power_dbm = 14;
+	if (type == cariboulite_channel_s1g)
+	{
+		if (*tx_power_dbm < -14) *tx_power_dbm = -14;
+
+		x = *tx_power_dbm;
+		tx_power_ctrl = (int)roundf(0.001502f*x*x*x + 0.020549f*x*x + 0.991045f*x + 13.727758f);
+	}
+	else if (type == cariboulite_channel_hif)
+	{
+		if (*tx_power_dbm < -12) *tx_power_dbm = -12;
+
+		x = *tx_power_dbm;
+		tx_power_ctrl = (int)roundf(0.000710f*x*x*x*x + 0.010521f*x*x*x + 0.015169f*x*x + 0.914333f*x + 12.254084f);
+	}
+	if (tx_power_ctrl < 0) tx_power_ctrl = 0;
+	if (tx_power_ctrl > 31) tx_power_ctrl = 31;
+	return tx_power_ctrl;
+}
+
+//=========================================================================
 int cariboulite_radio_set_tx_power(cariboulite_radio_state_st* radio, int tx_power_dbm)
 {
-	float x = tx_power_dbm;
-	float tx_power_ctrl_model;
-	int tx_power_ctrl = 0;
-	
-	if (radio->type == cariboulite_channel_s1g)
-	{
-		if (tx_power_dbm < -14) tx_power_dbm = -14;
-		if (tx_power_dbm > 14) tx_power_dbm = 14;
-
-		x = tx_power_dbm;
-		tx_power_ctrl_model = roundf(0.001502f*x*x*x + 0.020549f*x*x + 0.991045f*x + 13.727758f);
-		tx_power_ctrl = (int)tx_power_ctrl_model;
-		if (tx_power_ctrl < 0) tx_power_ctrl = 0;
-		if (tx_power_ctrl > 31) tx_power_ctrl = 31;
-	}
-	else if (radio->type == cariboulite_channel_hif)
-	{
-		if (tx_power_dbm < -12) tx_power_dbm = -12;
-		if (tx_power_dbm > 14) tx_power_dbm = 14;
-
-		x = tx_power_dbm;
-		tx_power_ctrl_model = roundf(0.000710f*x*x*x*x + 0.010521f*x*x*x + 0.015169f*x*x + 0.914333f*x + 12.254084f);
-		tx_power_ctrl = (int)tx_power_ctrl_model;
-		if (tx_power_ctrl < 0) tx_power_ctrl = 0;
-		if (tx_power_ctrl > 31) tx_power_ctrl = 31;
-	}
+	int tx_power_ctrl = cariboulite_radio_tx_power_code(radio->type, &tx_power_dbm);
     
     /*tx_power_ctrl = tx_power_dbm + 17;
     if (tx_power_ctrl < 0) tx_power_ctrl = 0;
@@ -467,12 +469,12 @@ int cariboulite_radio_get_tx_power(cariboulite_radio_state_st* radio, int *tx_po
     if (actual_model < -17) actual_model = -17;
 	if (actual_model > 14) actual_model = 14;*/
     
-    radio->tx_power = (int)(actual_model);
+    // radio->tx_power stays the wanted power. This is only what the modem code stands for
     radio->tx_bw = (cariboulite_radio_tx_cut_off_en)cfg.analog_bw;
     radio->tx_fcut = (cariboulite_radio_f_cut_en)cfg.digital_bw;
     radio->tx_fs = (cariboulite_radio_sample_rate_en)cfg.fs;
 
-    if (tx_power_dbm) *tx_power_dbm = radio->tx_power;
+    if (tx_power_dbm) *tx_power_dbm = (int)roundf(actual_model);
     return 0;
 }
 
@@ -485,7 +487,7 @@ int cariboulite_radio_set_tx_bandwidth(cariboulite_radio_state_st* radio,
         .pa_ramping_time = at86rf215_radio_tx_pa_ramp_16usec,
         .current_reduction = at86rf215_radio_pa_current_reduction_0ma,  // we can use this to gain some more
                                                                         // granularity with the tx gain control
-        .tx_power = 18 + radio->tx_power,     // same as before
+        .tx_power = cariboulite_radio_tx_power_code(radio->type, &radio->tx_power),     // same as before
         .analog_bw = (at86rf215_radio_tx_cut_off_en)tx_bw,
         .digital_bw = (at86rf215_radio_f_cut_en)radio->tx_fcut,         // same as before
         .fs = (at86rf215_radio_sample_rate_en)radio->tx_fs,                   // same as before
@@ -566,7 +568,7 @@ int cariboulite_radio_set_tx_samp_cutoff(cariboulite_radio_state_st* radio,
         .pa_ramping_time = at86rf215_radio_tx_pa_ramp_16usec,
         .current_reduction = at86rf215_radio_pa_current_reduction_0ma,  // we can use this to gain some more
                                                                         // granularity with the tx gain control
-        .tx_power = 18 + radio->tx_power,     // same as before
+        .tx_power = cariboulite_radio_tx_power_code(radio->type, &radio->tx_power),     // same as before
         .analog_bw = (at86rf215_radio_tx_cut_off_en)radio->tx_bw,            // same as before
         .digital_bw = (at86rf215_radio_f_cut_en)tx_cutoff,
         .fs = (at86rf215_radio_sample_rate_en)tx_sample_rate,
@@ -836,15 +838,14 @@ cariboulite_ext_ref_freq_en cariboulite_radio_find_best_ref_freq(double f)
 
 //=========================================================================
 // A failed tune must stop the stream, but it must not forget that the caller
-// wanted the channel active: activate_channel() stores its argument in
-// radio->active, and set_frequency() re-activates with that value at the end
-// of the next successful tune. Without restoring it, one bad frequency left
-// the channel idle on every later, valid frequency.
+// wanted the channel active: set_frequency() re-activates it at the end of the
+// next successful tune. Without this, one bad frequency left the channel idle
+// on every later, valid frequency.
 static void cariboulite_radio_deactivate_after_tune_failure(cariboulite_radio_state_st* radio)
 {
-    bool was_active = radio->active;
+    bool was_active = radio->active || radio->reactivate;
     cariboulite_radio_activate_channel(radio, radio->channel_direction, false);
-    radio->active = was_active;
+    radio->reactivate = was_active;
 }
 
 //=========================================================================
@@ -1065,7 +1066,16 @@ int cariboulite_radio_set_frequency(cariboulite_radio_state_st* radio,
                     radio->type, f_rf, act_freq, modem_act_freq, lo_act_freq);
     
     // reactivate the channel if it was active before the frequency change request was issued
-    return cariboulite_radio_activate_channel(radio, radio->channel_direction, radio->active);
+    bool was_active = radio->active || radio->reactivate;
+    int ret = cariboulite_radio_activate_channel(radio, radio->channel_direction, was_active);
+    if (ret < 0)
+    {
+        // the lock check left the modem in tx_prep
+        cariboulite_radio_set_modem_state(radio, cariboulite_radio_state_cmd_trx_off);
+        radio->active = false;
+        radio->reactivate = was_active && ret != CARIBOULITE_RADIO_ERR_NOT_SUPPORTED;
+    }
+    return ret;
 }
 
 //=========================================================================
@@ -1084,15 +1094,43 @@ int cariboulite_radio_activate_channel(cariboulite_radio_state_st* radio,
                                         bool activate)
 {  
     int ret = 0;
+    sys_st *sys = radio->sys;
+
+    // Refuse before anything is touched
+    if (activate && dir == cariboulite_channel_dir_tx && !radio->cw_output &&
+        !(radio->lo_output && radio->type == cariboulite_channel_hif &&
+          sys->board_info.numeric_product_id == system_type_cariboulite_full))
+    {
+        ZF_LOGE("Sending I/Q samples is not supported, only a CW carrier is");
+        // a CW that was on until now ends here
+        if (radio->active && radio->channel_direction == cariboulite_channel_dir_tx)
+        {
+            cariboulite_radio_activate_channel(radio, dir, false);
+        }
+        radio->reactivate = false;
+        return CARIBOULITE_RADIO_ERR_NOT_SUPPORTED;
+    }
+    if (activate && sys->stream_owner != NULL && sys->stream_owner != radio)
+    {
+        ZF_LOGE("The other channel is streaming. Only one channel can be used at a time, stop it first");
+        return CARIBOULITE_RADIO_ERR_BUSY;
+    }
+
     radio->channel_direction = dir;
-    radio->active = activate;
+    radio->active = false;
+    radio->reactivate = false;
     
 	int cal_i, cal_q;
     ZF_LOGD("Activating channel %d, dir = %s, activate = %d", radio->type, radio->channel_direction==cariboulite_channel_dir_rx?"RX":"TX", activate);
 
     // then deactivate the modem's stream
     cariboulite_radio_set_modem_state(radio, cariboulite_radio_state_cmd_trx_off);
-    ret = caribou_smi_set_driver_streaming_state(&radio->sys->smi, smi_stream_idle);
+    // the sample stream is shared, leave it alone when the other channel has it
+    if (sys->stream_owner == NULL || sys->stream_owner == radio)
+    {
+        ret = caribou_smi_set_driver_streaming_state(&sys->smi, smi_stream_idle);
+        sys->stream_owner = NULL;
+    }
    
     // DEACTIVATION
     if (!activate) 
@@ -1166,9 +1204,11 @@ int cariboulite_radio_activate_channel(cariboulite_radio_state_st* radio,
         // turn on the SMI stream
         if (caribou_smi_set_driver_streaming_state(&radio->sys->smi, smi_state) != 0)
         {
-            ZF_LOGD("Failed to configure modem with cmd_rx");
+            ZF_LOGE("Failed to start the sample stream");
+            cariboulite_radio_set_modem_state(radio, cariboulite_radio_state_cmd_trx_off);
             return -1;
         }
+        sys->stream_owner = radio;
     }
     
 	//===========================================================
@@ -1187,6 +1227,7 @@ int cariboulite_radio_activate_channel(cariboulite_radio_state_st* radio,
             .clock_skew = at86rf215_iq_clock_data_skew_2_906ns,
         };
         at86rf215_setup_iq_if(&radio->sys->modem, &modem_iq_config);
+        cariboulite_own_carrier();
 
         // if its an LO frequency output from the mixer - no need for modem output
         // LO applicable only to the channel with the mixer
@@ -1220,26 +1261,9 @@ int cariboulite_radio_activate_channel(cariboulite_radio_state_st* radio,
             // transition to state TX
             cariboulite_radio_set_modem_state(radio, cariboulite_radio_state_cmd_tx); 
         }
-		else
-        {
-            ZF_LOGD("Transmitting with iq");
-            cariboulite_radio_set_modem_state(radio, cariboulite_radio_state_cmd_tx_prep); 
-            
-            cariboulite_radio_set_tx_bandwidth(radio, radio->tx_bw);
-            
-            // CW output - disable
-            at86rf215_radio_set_tx_dac_input_iq(&radio->sys->modem, 
-                                                GET_MODEM_CH(radio->type), 
-                                                0, 0x7E, 
-                                                0, 0x3F);
-            
-            // apply the state
-            caribou_smi_set_driver_streaming_state(&radio->sys->smi, smi_stream_tx_channel);            
-            caribou_fpga_set_smi_ctrl_data_direction (&radio->sys->fpga, 0);
-            //cariboulite_radio_set_modem_state(radio, cariboulite_radio_state_cmd_tx); 
-        }
     }
 
+    radio->active = true;
     return 0;
 }
 
@@ -1284,6 +1308,13 @@ int cariboulite_radio_read_samples(cariboulite_radio_state_st* radio,
 {
     int ret = 0;
       
+    // Those would be the samples of the other channel
+    if (radio->sys->stream_owner != NULL && radio->sys->stream_owner != radio)
+    {
+        ZF_LOGE("Can't read samples: the other channel is streaming");
+        return -1;
+    }
+
     // CaribouSMI read   
     ret = caribou_smi_read( &radio->sys->smi, 
                             radio->smi_channel_id, 
@@ -1311,21 +1342,9 @@ int cariboulite_radio_write_samples(cariboulite_radio_state_st* radio,
                             cariboulite_sample_complex_int16* buffer,
                             size_t length)                            
 {   
-    // Caribou SMI write
-    int ret = caribou_smi_write(&radio->sys->smi, 
-                                radio->smi_channel_id, 
-                                (caribou_smi_sample_complex_int16*)buffer, 
-                                length);
-    if (ret < 0)
-    {
-        ZF_LOGE("SMI writing operation failed");
-    }
-    else if (ret == 0)
-    {
-        ZF_LOGD("SMI writing operation returned timeout");
-    }
-    
-    return ret;
+    // Nothing in the chain sends these samples: not the kernel driver, not the FPGA
+    ZF_LOGE("Sending I/Q samples is not supported");
+    return CARIBOULITE_RADIO_ERR_NOT_SUPPORTED;
 }
 
 //=========================================================================

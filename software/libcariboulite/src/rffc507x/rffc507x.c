@@ -129,6 +129,12 @@ int rffc507x_init(  rffc507x_st* dev,
 	dev->io_spi_handle = io_utils_spi_add_chip(dev->io_spi, dev->cs_pin, 5000000, 0, 0,
                         						io_utils_spi_chip_type_rffc, NULL);
 
+	if (dev->io_spi_handle < 0)
+	{
+		ZF_LOGE("couldn't add the mixer to the SPI bus");
+		return -1;
+	}
+
 	ZF_LOGD("Received spi handle %d", dev->io_spi_handle);
 
 	rffc507x_device_id_st did = {0};
@@ -253,9 +259,10 @@ void rffc507x_reg_write(rffc507x_st* dev, uint8_t r, uint16_t v)
 //===========================================================================
 void rffc507x_disable(rffc507x_st* dev)
 {
+	// Written directly: this must also work while another thread is tuning, and
+	// before the log line, which can block or end a program that is being stopped
+	rffc507x_reg_write(dev, 0x15, dev->rffc507x_regs[0x15] & ~(1 << 14));
 	ZF_LOGD("rfc5071_disable");
-	set_RFFC507X_ENBL(dev, 0);
-	rffc507x_regs_commit(dev);
 }
 
 //===========================================================================

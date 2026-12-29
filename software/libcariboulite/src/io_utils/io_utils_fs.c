@@ -181,12 +181,12 @@ int io_utils_execute_command(char **argv)
      int    status;
 
      if ((pid = fork()) < 0) {     // fork a child process
-          printf("*** ERROR: forking child process failed\n");
+          fprintf(stderr, "*** ERROR: forking child process failed\n");
           return -1;
      }
      else if (pid == 0) {          // for the child process:
           if (execvp(*argv, argv) < 0) {     // execute the command
-               printf("*** ERROR: exec failed\n");
+               fprintf(stderr, "*** ERROR: exec failed\n");
                exit(1);
           }
      }
@@ -205,7 +205,7 @@ pid_t io_utils_execute_command_parallel(char **argv)
 	// fork a child process
 	if ((pid = fork()) < 0) 
 	{
-		printf("*** ERROR: forking child process failed\n");
+		fprintf(stderr, "*** ERROR: forking child process failed\n");
 		return -1;
 	}
 	// for the child process:
@@ -227,7 +227,7 @@ pid_t io_utils_execute_command_parallel(char **argv)
 		// execute the command
 		if (execvp(*argv, argv) < 0) 
 		{
-			printf("*** ERROR: exec failed\n");
+			fprintf(stderr, "*** ERROR: exec failed\n");
 			exit(1);
 		}
 	}
@@ -254,7 +254,7 @@ int io_utils_execute_command_read(char *cmd, char* res, int res_size)
             int ret = fread(&res[i++],1,1,p);
             if (ret != 1)
             {
-                printf("io_utils_execute_command_read - fread failed\n");
+                fprintf(stderr, "io_utils_execute_command_read - fread failed\n");
                 return -1;
             }
         }

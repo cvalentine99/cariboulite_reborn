@@ -170,7 +170,7 @@ int tsqueue_insert_push_buffer(tsqueue_st* q, uint8_t* buffer, int length, uint3
         q->items[q->head].metadata = metadata;
         if (data_size > q->item_size_bytes)
         {
-            printf("Incorrect item data size\n");
+            fprintf(stderr, "Incorrect item data size\n");
             data_size = q->item_size_bytes;
         }
         memcpy (q->items[q->head].data, buffer, data_size);
@@ -188,7 +188,7 @@ int tsqueue_insert_push_buffer(tsqueue_st* q, uint8_t* buffer, int length, uint3
         q->items[q->head].metadata = metadata;
         if (data_size > q->item_size_bytes)
         {
-            printf("Incorrect item data size\n");
+            fprintf(stderr, "Incorrect item data size\n");
             data_size = q->item_size_bytes;
         }
         memcpy (q->items[q->head].data, buffer, data_size);

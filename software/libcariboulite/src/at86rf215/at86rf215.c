@@ -184,6 +184,12 @@ int at86rf215_init(at86rf215_st* dev,
 	dev->io_spi_handle = io_utils_spi_add_chip(dev->io_spi, dev->cs_pin, 4000000, 0, 0,
                         						io_utils_spi_chip_type_modem,
                                                 &hard_dev_modem);
+	if (dev->io_spi_handle < 0)
+	{
+		ZF_LOGE("couldn't add the modem to the SPI bus");
+		io_utils_setup_gpio(dev->irq_pin, io_utils_dir_input, io_utils_pull_up);
+		return -1;
+	}
 
    // Setup the interrupts after clearing the register one time
     at86rf215_irq_st irq = {0};

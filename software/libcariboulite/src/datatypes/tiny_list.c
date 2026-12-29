@@ -8,13 +8,13 @@ int tiny_list_init (tiny_list_st** list)
 	tiny_list_st* new_list = (tiny_list_st*)malloc(sizeof (tiny_list_st));
 	if (new_list == NULL)
 	{
-		printf("'tiny_list_init' - allocation failed\n");
+		fprintf(stderr, "'tiny_list_init' - allocation failed\n");
 		return -1;
 	}
 	
 	if (pthread_mutex_init(&new_list->mtx, NULL) != 0)
 	{
-		printf("'tiny_list_init' - mutex initialization failed\n");
+		fprintf(stderr, "'tiny_list_init' - mutex initialization failed\n");
 		free (new_list);
 		return -1;
 	}
@@ -41,14 +41,14 @@ int tiny_list_add (tiny_list_st* list, void* data, unsigned int len, tiny_list_p
 {
 	if (list == NULL)
 	{
-		printf("'tiny_list_add' - list not initialized\n");
+		fprintf(stderr, "'tiny_list_add' - list not initialized\n");
 		return -1;
 	}
 	
 	tiny_list_node_st* new_node = tiny_list_create_node (data, len);
 	if (new_node == NULL)
 	{
-		printf("'tiny_list_add' - node creation failed\n");
+		fprintf(stderr, "'tiny_list_add' - node creation failed\n");
 		return -1;
 	}
 	
@@ -84,14 +84,14 @@ int tiny_list_remove (tiny_list_st* list, void* data, unsigned int *len, tiny_li
 	tiny_list_node_st* node = NULL;
 	if (list == NULL)
 	{
-		printf("'tiny_list_remove' - list not initialized\n");
+		fprintf(stderr, "'tiny_list_remove' - list not initialized\n");
 		return -1;
 	}
 	
 	pthread_mutex_lock (&list->mtx);
 	if (list->num_of_elements == 0)
 	{
-		printf("'tiny_list_remove' - the list is empty - nothing to remove\n");
+		fprintf(stderr, "'tiny_list_remove' - the list is empty - nothing to remove\n");
 		pthread_mutex_unlock (&list->mtx);
 		return -1;
 	}
@@ -131,7 +131,7 @@ void tiny_list_remove_all (tiny_list_st* list)
 	tiny_list_node_st* node = NULL;
 	if (list == NULL)
 	{
-		printf("'tiny_list_free' - trying to free not initialized list\n");
+		fprintf(stderr, "'tiny_list_free' - trying to free not initialized list\n");
 		return;
 	}
 	
@@ -156,14 +156,14 @@ int tiny_list_peek (tiny_list_st* list, void* data, unsigned int *len, tiny_list
 	tiny_list_node_st* node = NULL;
 	if (list == NULL)
 	{
-		printf("'tiny_list_peek' - list not initialized\n");
+		fprintf(stderr, "'tiny_list_peek' - list not initialized\n");
 		return -1;
 	}
 	
 	pthread_mutex_lock (&list->mtx);
 	if (list->num_of_elements == 0)
 	{
-		printf("'tiny_list_remove' - the list is empty - nothing to peek\n");
+		fprintf(stderr, "'tiny_list_remove' - the list is empty - nothing to peek\n");
 		pthread_mutex_unlock (&list->mtx);
 		return -1;
 	}
@@ -191,7 +191,7 @@ int tiny_list_num_elements (tiny_list_st* list)
 	int num;
 	if (list == NULL)
 	{
-		printf("'tiny_list_num_elements' - list not initialized\n");
+		fprintf(stderr, "'tiny_list_num_elements' - list not initialized\n");
 		return -1;
 	}
 	pthread_mutex_lock (&list->mtx);
@@ -206,7 +206,7 @@ void tiny_list_print (tiny_list_st* list)
 	tiny_list_node_st* cur_node;
 	if (list == NULL)
 	{
-		printf("'tiny_list_print' - list is not initialized\n");
+		fprintf(stderr, "'tiny_list_print' - list is not initialized\n");
 		return;
 	}
 	

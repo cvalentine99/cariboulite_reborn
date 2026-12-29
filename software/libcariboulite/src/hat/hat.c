@@ -394,7 +394,7 @@ int hat_fill_in(hat_st *hat)
 
 	if (result <= 0)
 	{
-		printf("Unable to read from /dev/urandom to set up UUID");
+		fprintf(stderr, "Unable to read from /dev/urandom to set up UUID");
 		return -1;
 	}
 	else
@@ -613,6 +613,7 @@ int hat_detect_board(hat_board_info_st *info)
 
     // check if a hat is attached anyway..
 	char hat_dir_path[] = "/proc/device-tree/hat";
+    memset(info, 0, sizeof(*info));
     exists = io_utils_file_exists(hat_dir_path, &size, &dir, &file, &dev);
     if (!exists || !dir)
 	{
@@ -648,6 +649,14 @@ int hat_detect_board(hat_board_info_st *info)
 	}
 
     return 1;
+}
+
+//===========================================================
+int hat_is_cariboulite(const hat_board_info_st *info)
+{
+	// The full and the ISM boards have the same name
+	return strcmp(info->product_name, "CaribouLite RPI Hat") == 0 &&
+			(info->numeric_product_id == 1 || info->numeric_product_id == 2);
 }
 
 //===========================================================

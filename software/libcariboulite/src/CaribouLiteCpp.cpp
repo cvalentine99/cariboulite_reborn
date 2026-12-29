@@ -2,6 +2,7 @@
 #include <errno.h>
 #include <string.h>
 #include "CaribouLite.hpp"
+#include "cariboulite_setup.h"
 
 std::shared_ptr<CaribouLite> CaribouLite::_instance = nullptr;
 std::mutex CaribouLite::_instMutex;
@@ -89,35 +90,39 @@ static const char* decode_si_code(int signo, int si_code)
 //==================================================================
 static void print_siginfo(const siginfo_t *si) 
 {
-    printf("  Signal Number: %d\n", si->si_signo);
-    printf("  Signal Code: %d (%s)\n", si->si_code, decode_si_code(si->si_signo, si->si_code));
-    printf("  Signal Value (int): %d\n", si->si_value.sival_int);
-    printf("  Signal Value (ptr): %p\n", si->si_value.sival_ptr);
-    printf("  Error Number: %d => '%s'\n", si->si_errno, strerror(errno));
-    printf("  Sending Process ID: %d\n", si->si_pid);
-    printf("  User ID: %d\n", si->si_uid);
-    printf("  Faulting Instruction Address: %p\n", si->si_addr);
-    printf("  Exit Value or Signal: %d\n", si->si_status);
-    printf("  Band Event for SIGPOLL: %ld\n", si->si_band);
+    fprintf(stderr, "  Signal Number: %d\n", si->si_signo);
+    fprintf(stderr, "  Signal Code: %d (%s)\n", si->si_code, decode_si_code(si->si_signo, si->si_code));
+    fprintf(stderr, "  Signal Value (int): %d\n", si->si_value.sival_int);
+    fprintf(stderr, "  Signal Value (ptr): %p\n", si->si_value.sival_ptr);
+    fprintf(stderr, "  Error Number: %d => '%s'\n", si->si_errno, strerror(errno));
+    fprintf(stderr, "  Sending Process ID: %d\n", si->si_pid);
+    fprintf(stderr, "  User ID: %d\n", si->si_uid);
+    fprintf(stderr, "  Faulting Instruction Address: %p\n", si->si_addr);
+    fprintf(stderr, "  Exit Value or Signal: %d\n", si->si_status);
+    fprintf(stderr, "  Band Event for SIGPOLL: %ld\n", si->si_band);
 }
 //==================================================================
 void CaribouLite::DefaultSignalHandler(void* context, int signal_number, siginfo_t *si)
 {
     CaribouLite* cl = (CaribouLite*)context;
-    printf(">> DefaultSignalHandler: Signal caught (sig %d), additional information: \n", signal_number);
+    // before anything that can block or crash
+    cariboulite_carriers_off();
+    fprintf(stderr, ">> DefaultSignalHandler: Signal caught (sig %d), additional information: \n", signal_number);
     print_siginfo(si);
-    fflush(stdout);
     
     if (cl->_on_signal_caught) cl->_on_signal_caught(signal_number);
     
-    exit(-1);
-    //cl->ReleaseResources();
+    // no exit() here: it would run the whole teardown inside the signal handler
+    cariboulite_end_by_signal(signal_number);
 }
 
 //==================================================================
 void CaribouLite::RegisterSignalHandler(std::function<void(int)> on_signal_caught)
 {
     _on_signal_caught = on_signal_caught;
+    // without a callback the default handler of the driver is enough
+    if (_on_signal_caught) cariboulite_register_signal_handler (CaribouLite::DefaultSignalHandler, this);
+    else cariboulite_register_signal_handler (NULL, NULL);
 }
 
 //==================================================================
@@ -155,7 +160,7 @@ CaribouLite &CaribouLite::GetInstance(bool asyncApi, bool forceFpgaProg, LogLeve
         }
         catch (std::exception& e)
         {
-            throw e;
+            throw;
         }
     }
     return *_instance;
@@ -168,9 +173,6 @@ CaribouLite::CaribouLite(bool asyncApi, bool forceFpgaProg, LogLevel logLvl)
     {
         throw std::runtime_error("Driver initialization failed");
     }
-    
-    // register signal handler
-    cariboulite_register_signal_handler (CaribouLite::DefaultSignalHandler, this);
     
     // get information
     DetectBoard(&_systemVersion, _productName, _productGuid);
@@ -210,6 +212,9 @@ void CaribouLite::ReleaseResources(void)
 //==================================================================
 CaribouLite::~CaribouLite()
 {
+    // the signal handler must not use this object any more
+    cariboulite_register_signal_handler (NULL, NULL);
+
     if (_instance != nullptr) 
     {
         ReleaseResources();

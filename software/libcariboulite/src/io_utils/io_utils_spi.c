@@ -8,6 +8,8 @@
 #include <pthread.h>
 #include <time.h>
 #include <errno.h>
+#include <signal.h>
+#include <string.h>
 
 #include "zf_log/zf_log.h"
 #include "io_utils_spi.h"
@@ -26,7 +28,7 @@ static char *io_utils_chip_types[] =
 //=====================================================================================
 static int io_utils_spi_setup_chip(io_utils_spi_st* dev, int handle)
 {
-	if (handle >= IO_UTILS_MAX_CHIPS)
+	if (handle < 0 || handle >= IO_UTILS_MAX_CHIPS)
 	{
 		ZF_LOGE("chip handle illegal %d", handle);
 		return -1;
@@ -305,6 +307,7 @@ int io_utils_spi_init(io_utils_spi_st* dev)
 	memset (dev->chips, 0, sizeof(dev->chips));
 	dev->num_of_chips = 0;
 	dev->current_chip = NULL;
+	dev->ending = 0;
 
     // initialize the hard handles
     for (int i = 0; i < IO_UTILS_MAX_CHIPS; i++)
@@ -313,7 +316,7 @@ int io_utils_spi_init(io_utils_spi_st* dev)
         dev->chips[i].initialized = 0;
     }
 
-    // Init mutex and unlock
+    // Init mutex
     if (pthread_mutex_init(&dev->mtx, NULL) != 0)
     {
         ZF_LOGE("mutex init failed");
@@ -325,8 +328,6 @@ int io_utils_spi_init(io_utils_spi_st* dev)
     io_utils_set_gpio_mode(dev->miso, io_utils_alt_4);
     io_utils_set_gpio_mode(dev->mosi, io_utils_alt_4);
     io_utils_set_gpio_mode(dev->sck, io_utils_alt_4);
-
-    pthread_mutex_unlock(&dev->mtx);
 
 	dev->initialized = 1;
     return 0;
@@ -431,7 +432,8 @@ int io_utils_spi_add_chip(io_utils_spi_st* dev, int cs_pin, int speed, int swap_
              speed);                // max speed [Hz]
         if (res < 0)
         {
-            ZF_LOGE("spi_init function failed with code %d, (%s)", res, spi_get_code_desc(res));
+            int err = errno;
+            ZF_LOGE("%s: %s: %s", spi_device_file, spi_get_code_desc(res), strerror(err));
             pthread_mutex_unlock(&dev->mtx);
             return -1;
         }
@@ -480,6 +482,11 @@ int io_utils_spi_suspend(io_utils_spi_st* dev, bool suspend)
 int io_utils_spi_remove_chip(io_utils_spi_st* dev, int chip_handle)
 {
     ZF_LOGD("removing an spi device with handle %d", chip_handle);
+    if (chip_handle < 0 || chip_handle >= IO_UTILS_MAX_CHIPS)
+    {
+        ZF_LOGE("chip handle illegal %d", chip_handle);
+        return -1;
+    }
 
     pthread_mutex_lock(&dev->mtx);
     if (dev->num_of_chips <= 0)
@@ -510,6 +517,19 @@ int io_utils_spi_remove_chip(io_utils_spi_st* dev, int chip_handle)
 }
 
 //=====================================================================================
+void io_utils_spi_end_other_threads(io_utils_spi_st* dev)
+{
+    sigset_t all_signals, old_signals;
+    sigfillset(&all_signals);
+    pthread_sigmask(SIG_BLOCK, &all_signals, &old_signals);
+    pthread_mutex_lock(&dev->mtx);
+    dev->ending_thread = pthread_self();
+    dev->ending = 1;
+    pthread_mutex_unlock(&dev->mtx);
+    pthread_sigmask(SIG_SETMASK, &old_signals, NULL);
+}
+
+//=====================================================================================
 int io_utils_spi_transmit(io_utils_spi_st* dev, int chip_handle,
 							const unsigned char* tx_buf,
 							unsigned char* rx_buf,
@@ -522,14 +542,21 @@ int io_utils_spi_transmit(io_utils_spi_st* dev, int chip_handle,
         ZF_LOGE("uninitialized device");
         return -1;
     }
-    if (dev->chips[chip_handle].initialized == 0)
+    if (chip_handle < 0 || chip_handle >= IO_UTILS_MAX_CHIPS || dev->chips[chip_handle].initialized == 0)
     {
         ZF_LOGE("uninitialized spi chip handle %d", chip_handle);
         return -1;
     }
 
+    // The signal handler switches the modem off through here. It must not interrupt
+    // the thread that holds the lock, or it would wait forever
+    sigset_t all_signals, old_signals;
+    sigfillset(&all_signals);
+    pthread_sigmask(SIG_BLOCK, &all_signals, &old_signals);
+
     // lock the resource
     pthread_mutex_lock(&dev->mtx);
+    if (dev->ending && !pthread_equal(dev->ending_thread, pthread_self())) goto io_utils_spi_transmit_error;
 
     int set_up_hard = io_utils_spi_setup_chip(dev, chip_handle);
     if (set_up_hard < 0)
@@ -611,10 +638,12 @@ int io_utils_spi_transmit(io_utils_spi_st* dev, int chip_handle,
     }
 
     pthread_mutex_unlock(&dev->mtx);
+    pthread_sigmask(SIG_SETMASK, &old_signals, NULL);
     return 0;
 
 io_utils_spi_transmit_error:
     pthread_mutex_unlock(&dev->mtx);
+    pthread_sigmask(SIG_SETMASK, &old_signals, NULL);
     return -1;
 }
 

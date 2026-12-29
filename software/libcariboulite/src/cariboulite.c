@@ -39,7 +39,7 @@ static void internal_sighandler( struct sys_st_t *sys,
     
     if (ctx.signal_shown != signal_number)
     {
-        fprintf(stderr, "Received signal %d", signal_number);
+        fprintf(stderr, "Received signal %d\n", signal_number);
         ctx.signal_shown = signal_number;
     }
 }
@@ -48,7 +48,7 @@ static void internal_sighandler( struct sys_st_t *sys,
 bool cariboulite_detect_connected_board(cariboulite_version_en *hw_ver, char* name, char *uuid)
 {
     hat_board_info_st hat;
-    if (hat_detect_board(&hat) == 0)
+    if (hat_detect_board(&hat) == 0 || !hat_is_cariboulite(&hat))
 	{
 		return false;
 	}
@@ -82,12 +82,14 @@ int cariboulite_init(bool force_fpga_prog, cariboulite_log_level_en log_lvl)
     sys.force_fpga_reprogramming = force_fpga_prog;
     
     cariboulite_set_log_level(log_lvl);
-    if (cariboulite_init_driver(&sys, NULL)!=0)
+    int ret = cariboulite_init_driver(&sys, NULL);
+    if (ret != 0)
     {
-        fprintf(stderr, "CaribouLite driver init failed, terminating...");
-        return -1;
+        fprintf(stderr, "CaribouLite driver init failed (%d)\n", ret);
+        return ret;
     }
-    cariboulite_setup_signal_handler (&sys, internal_sighandler, signal_handler_op_override, &sys);
+    // the driver init forgets the handler, it may have been registered before
+    cariboulite_register_signal_handler(ctx.sighandler, ctx.sig_context);
     ctx.initialized = true;
     return 0;
 }
@@ -112,6 +114,9 @@ void cariboulite_register_signal_handler ( cariboulite_signal_handler handler,
 {
     ctx.sighandler = handler;
     ctx.sig_context = context;
+
+    // without a handler, a signal ends the program and switches the transmitters off
+    cariboulite_setup_signal_handler (&sys, handler ? internal_sighandler : NULL, signal_handler_op_override, &sys);
 }
 
 //=============================================================================

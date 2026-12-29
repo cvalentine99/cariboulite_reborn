@@ -86,7 +86,8 @@ bool cariboulite_detect_connected_board(cariboulite_version_en *hw_ver, char* na
  *                        the first time a program has run since last boot session), the program
  *                        will not rerun the FPGA programming process.
  * @param log_lvl the logging level according to 'cariboulite_log_level_en'
- * @return success / fail codes according to "cariboulite_errors_en"
+ * @return 0 (success) or a negative value: the board wasn't found, another program is using it (-8)
+ *         or the init failed. The log tells the cause.
  */
 int cariboulite_init(bool force_fpga_prog, cariboulite_log_level_en log_lvl);
 
@@ -114,7 +115,11 @@ bool cariboulite_is_initialized(void);
  *
  * If a linux signal occures it is caught by the system. The user may want to be
  * notified on the signal in the app level. This is done by registering a handler
- * function with this fucntion.
+ * function with this fucntion, before or after the init.
+ * With a handler, the program has to end by itself. Without one (or with NULL) the signal ends
+ * the program as usual, after the transmitters are switched off. A crash (e.g. SIGSEGV) always
+ * ends the program, after the handler.
+ * Signals that the program handles itself before the init are not caught.
  *
  * @param sys a pre-allocated device handle structure
  * @param handler a handler function with the following prototype:

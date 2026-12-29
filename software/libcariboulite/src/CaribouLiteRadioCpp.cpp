@@ -1,5 +1,6 @@
 #include <CaribouLite.hpp>
 #include <string.h>
+#include <stdexcept>
 
 //=================================================================
 void CaribouLiteRadio::CaribouLiteRxThread(CaribouLiteRadio* radio)
@@ -73,7 +74,7 @@ int CaribouLiteRadio::ReadSamples(std::complex<float>* samples, size_t num_to_re
 {
     if (samples == NULL)
     {
-        printf("samples_is_null=%d", _read_samples==NULL);
+        fprintf(stderr, "samples_is_null=%d\n", _read_samples==NULL);
         return 0;
     }        
 
@@ -99,10 +100,13 @@ int CaribouLiteRadio::ReadSamples(std::complex<short>* samples, size_t num_to_re
 {
     if (!_rx_is_active || _read_samples == NULL || _read_metadata == NULL || num_to_read == 0)
     {
-        printf("reading from closed stream: rx_active = %d, _read_samples_is_null=%d, _read_metadata_is_null=%d, num_to_read=%ld\n",
+        fprintf(stderr, "reading from closed stream: rx_active = %d, _read_samples_is_null=%d, _read_metadata_is_null=%d, num_to_read=%ld\n",
             _rx_is_active, _read_samples==NULL, _read_metadata==NULL, num_to_read);
         return 0;
     }        
+
+    // The internal buffers hold one MTU. The caller may get less than he asked for
+    if (num_to_read > GetNativeMtuSample()) num_to_read = GetNativeMtuSample();
     
     int ret = cariboulite_radio_read_samples((cariboulite_radio_state_st*)_radio,
                                              _read_samples, 
@@ -176,6 +180,8 @@ CaribouLiteRadio::CaribouLiteRadio( const cariboulite_radio_state_st* radio,
             : _radio(radio), _device(parent), _type(type), _rxCallbackType(RxCbType::None), _api_type(api_type)
 {
     size_t mtu_size = GetNativeMtuSample();
+    _rx_is_active = false;
+    _tx_is_active = false;
     if (_api_type == Async)
     {
         //printf("Creating Radio Type %d ASYNC\n", type);
@@ -536,8 +542,7 @@ void CaribouLiteRadio::StartReceivingInternal(size_t samples_per_chunk)
     CaribouLiteRadio* otherRadio = ((CaribouLite*)_device)->GetRadioChannel((_type==RadioType::S1G)?(RadioType::HiF):(RadioType::S1G));
     otherRadio->StopReceiving();
     
-    cariboulite_radio_activate_channel((cariboulite_radio_state_st*)_radio, cariboulite_channel_dir_rx, true);
-    _rx_is_active = true;
+    _rx_is_active = cariboulite_radio_activate_channel((cariboulite_radio_state_st*)_radio, cariboulite_channel_dir_rx, true) == 0;
 }
 
 //==================================================================
@@ -608,12 +613,33 @@ void CaribouLiteRadio::StopReceiving()
 }
 
 //==================================================================
+static void StartCarrier(cariboulite_radio_state_st* radio, bool lo, bool cw)
+{
+    bool lo_selected = false;
+    cariboulite_radio_activate_channel(radio, cariboulite_channel_dir_tx, false);
+    cariboulite_radio_set_cw_outputs(radio, lo, cw);
+    cariboulite_radio_get_cw_outputs(radio, &lo_selected, NULL);
+
+    int ret = (lo && !lo_selected) ? CARIBOULITE_RADIO_ERR_NOT_SUPPORTED :
+                cariboulite_radio_activate_channel(radio, cariboulite_channel_dir_tx, true);
+    if (ret != 0)
+    {
+        cariboulite_radio_set_cw_outputs(radio, false, false);
+        if (ret == CARIBOULITE_RADIO_ERR_NOT_SUPPORTED) throw std::runtime_error("Transmitting the LO is not supported");
+        if (ret == CARIBOULITE_RADIO_ERR_BUSY) throw std::runtime_error("Transmitting failed: the other channel is streaming");
+        throw std::runtime_error("Transmitting failed");
+    }
+}
+
+//==================================================================
 void CaribouLiteRadio::StartTransmitting()
 {
-    _rx_is_active = false;
-    cariboulite_radio_activate_channel((cariboulite_radio_state_st*)_radio, cariboulite_channel_dir_rx, false);
     cariboulite_radio_set_cw_outputs((cariboulite_radio_state_st*)_radio, false, false);
-    cariboulite_radio_activate_channel((cariboulite_radio_state_st*)_radio, cariboulite_channel_dir_tx, true);
+    if (cariboulite_radio_activate_channel((cariboulite_radio_state_st*)_radio, cariboulite_channel_dir_tx, true) != 0)
+    {
+        throw std::runtime_error("Sending I/Q samples is not supported, only a CW carrier is");
+    }
+    _rx_is_active = false;
     _tx_is_active = true;
 }
 
@@ -622,9 +648,7 @@ void CaribouLiteRadio::StartTransmittingLo()
 {
     _rx_is_active = false;
     _tx_is_active = false;
-    cariboulite_radio_activate_channel((cariboulite_radio_state_st*)_radio, cariboulite_channel_dir_tx, false);
-    cariboulite_radio_set_cw_outputs((cariboulite_radio_state_st*)_radio, true, false);
-    cariboulite_radio_activate_channel((cariboulite_radio_state_st*)_radio, cariboulite_channel_dir_tx, true);
+    StartCarrier((cariboulite_radio_state_st*)_radio, true, false);
 }
 
 //==================================================================
@@ -632,9 +656,7 @@ void CaribouLiteRadio::StartTransmittingCw()
 {
     _rx_is_active = false;
     _tx_is_active = false;
-    cariboulite_radio_activate_channel((cariboulite_radio_state_st*)_radio, cariboulite_channel_dir_tx, false);
-    cariboulite_radio_set_cw_outputs((cariboulite_radio_state_st*)_radio, false, true);
-    cariboulite_radio_activate_channel((cariboulite_radio_state_st*)_radio, cariboulite_channel_dir_tx, true);
+    StartCarrier((cariboulite_radio_state_st*)_radio, false, true);
 }
 
 //==================================================================
