@@ -1,6 +1,7 @@
 #! /bin/bash
 
-ROOT_DIR=`pwd`
+cd "$(dirname "$(readlink -f "$0")")" || exit 1
+ROOT_DIR="$(pwd)"
 RED='\033[0;31m'
 GREEN='\033[1;32m'
 CYAN='\033[0;36m'
@@ -8,21 +9,62 @@ NC='\033[0m' # No Color
 ERROR="0"
 
 BUILD_DIR="build"
-BLOB_CREATOR_DIR="../software/utils/"
 USERSPACE_SMI_DIR="../software/libcariboulite/src/caribou_smi/kernel"
 
 [ $(id -u) = 0 ] && printf "${RED}Please do not run this script as root${NC}\n" && exit 100
 
 ## FUNCTIONS
+# Stop here, and name the step that failed
+fail() {
+    printf "\n${RED}Error: %s${NC}\n" "$1"
+    exit 1
+}
+
+apt_has() {
+    LC_ALL=C apt-cache policy "$1" 2>/dev/null | grep 'Candidate:' | grep -qv '(none)'
+}
+
+# The headers of the running kernel, and the package that follows kernel
+# updates. The names depend on the system.
+install_kernel_headers() {
+    local kernel=`uname -r`
+    local pkg
+
+    if apt_has "linux-headers-${kernel}"; then
+        sudo apt-get -y install "linux-headers-${kernel}"
+    fi
+    for pkg in "linux-headers-rpi-${kernel##*-rpi-}" raspberrypi-kernel-headers linux-headers-raspi; do
+        if apt_has "$pkg"; then
+            sudo apt-get -y install "$pkg"
+            break
+        fi
+    done
+
+    if [ ! -d "/usr/src/linux-headers-${kernel}" ]; then
+        if [ "$(uname -m)" = "aarch64" ] && [ "$(dpkg --print-architecture)" != "arm64" ]; then
+            printf "${RED}This is a 32-bit system with a 64-bit kernel. Please use the 64-bit Raspberry Pi OS.${NC}\n"
+        else
+            printf "${RED}If the kernel was just updated, reboot and try again.${NC}\n"
+        fi
+        fail "no kernel headers for ${kernel} (/usr/src/linux-headers-${kernel})"
+    fi
+}
+
 install() {
     local mtu_mult=${1:-16}
     local dir_offs=${2:-2}
     local ch_offs=${3:-3}
 
+    if grep -qz "brcm,bcm2712" /proc/device-tree/compatible 2>/dev/null; then
+        printf "${CYAN}The Raspberry Pi 5 has no SMI and does not use this driver, nothing installed${NC}\n"
+        exit 0
+    fi
+
     printf "${GREEN}Installation started...${NC}\n"
     printf "\n[  1  ] ${GREEN}Updating kernel headers and needed software${NC}\n"
-    sudo apt-get update
-    sudo apt-get -y install raspberrypi-kernel-headers module-assistant pkg-config libncurses5-dev cmake git
+    sudo apt-get update || printf "${RED}apt-get update failed, going on with the package lists already here${NC}\n"
+    sudo apt-get -y install build-essential cmake xz-utils || fail "could not install the build tools"
+    install_kernel_headers
 
     printf "\n[  2  ] ${GREEN}Compiling module${NC}\n"
     if [ -d "$BUILD_DIR" ]; then
@@ -34,15 +76,14 @@ install() {
     fi
 
     # enter build dir and build the ko file
-    cd "${ROOT_DIR}/$BUILD_DIR"
-    cmake ../
-    make
-    cd ${ROOT_DIR}
+    cd "${ROOT_DIR}/$BUILD_DIR" || fail "could not create the build folder"
+    cmake ../ && make
+    [ $? = 0 ] && [ -s smi_stream_dev.ko ] || fail "the kernel module did not build, nothing was installed"
+    cd "${ROOT_DIR}"
 
-    # copy the outputs to internal software
-    ${BLOB_CREATOR_DIR}generate_bin_blob ${ROOT_DIR}/$BUILD_DIR/smi_stream_dev.ko smi_stream_dev ${USERSPACE_SMI_DIR}/smi_stream_dev_gen.h
-    cp ${ROOT_DIR}/bcm2835_smi.h ${USERSPACE_SMI_DIR}
-    cp ${ROOT_DIR}/smi_stream_dev.h ${USERSPACE_SMI_DIR}
+    # copy the headers to internal software
+    cp "${ROOT_DIR}/bcm2835_smi.h" ${USERSPACE_SMI_DIR}
+    cp "${ROOT_DIR}/smi_stream_dev.h" ${USERSPACE_SMI_DIR}
 
     # find the location to install
     output_dir=$(find "/lib/modules" -type f -name "bcm2835_smi_dev*" -exec dirname {} \;)
@@ -60,10 +101,10 @@ install() {
     fi
 
     printf "\n[  3  ] ${GREEN}Installing into '${output_dir}'${NC}\n"
-    xz -z ${ROOT_DIR}/$BUILD_DIR/smi_stream_dev.ko -c > ${ROOT_DIR}/$BUILD_DIR/smi_stream_dev.ko.xz
+    xz -z "${ROOT_DIR}/$BUILD_DIR/smi_stream_dev.ko" -c > "${ROOT_DIR}/$BUILD_DIR/smi_stream_dev.ko.xz" || fail "could not compress the kernel module"
 
     for dir in $output_dir; do
-        sudo cp ${ROOT_DIR}/$BUILD_DIR/smi_stream_dev.ko.xz $dir/
+        sudo cp "${ROOT_DIR}/$BUILD_DIR/smi_stream_dev.ko.xz" $dir/ || fail "could not copy the kernel module to $dir"
     done
 
     printf "\n[  4  ] ${GREEN}Updating 'depmod'${NC}\n"
@@ -82,9 +123,7 @@ install() {
     echo "options smi_stream_dev fifo_mtu_multiplier=${mtu_mult} addr_dir_offset=${dir_offs} addr_ch_offset=${ch_offs}" | sudo tee -a "/etc/modprobe.d/smi_stream_mod_cariboulite.conf" > /dev/null
 
     printf "\n[  8  ] ${GREEN}Adding UDEV rules${NC}\n"
-    cd ${ROOT_DIR}/udev
-    sudo ./install.sh install
-    cd ${ROOT_DIR}
+    sudo "${ROOT_DIR}/udev/install.sh" install || fail "could not install the UDEV rules"
 
     printf "${GREEN}Installation completed.${NC}\n"
 }
@@ -102,7 +141,9 @@ uninstall() {
     fi
 
     printf "\n[  1  ] ${GREEN}Uninstalling from '${output_dir}'${NC}\n"
-    sudo rm ${output_dir}/smi_stream_dev.ko.xz
+    for dir in $output_dir; do
+        sudo rm -f "$dir/smi_stream_dev.ko.xz"
+    done
 
     printf "\n[  2  ] ${GREEN}Updating 'depmod'${NC}\n"
     sudo depmod -a
@@ -144,6 +185,3 @@ else
     printf "${CYAN}Usage: $0 [install|uninstall] <mtu_mult dir_offs ch_offs>${NC}\n"
     exit 1
 fi
-
-## Say that restart is needed!
-print "${GREEN}Now the RPI needs to be restarted...${NC}\n"

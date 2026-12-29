@@ -1,11 +1,12 @@
 #! /bin/bash
 
+cd "$(dirname "$(readlink -f "$0")")" || exit 1
 
 ## FUNCTIONS
 install() {
     printf "Installing UDEV rules...\n"
-    sudo cp 40-cariboulite.rules /etc/udev/rules.d/
-    sudo udevadm control --reload-rules && udevadm trigger
+    sudo cp 40-cariboulite.rules /etc/udev/rules.d/ || exit 1
+    sudo udevadm control --reload-rules && sudo udevadm trigger
     printf "Installation finished\n"
 }
 
@@ -14,7 +15,7 @@ uninstall() {
     if [ -f "/etc/udev/rules.d/40-cariboulite.rules" ]; then
         sudo rm "/etc/udev/rules.d/40-cariboulite.rules"
     fi
-    sudo udevadm control --reload-rules && udevadm trigger
+    sudo udevadm control --reload-rules && sudo udevadm trigger
     printf "Uninstallation finished\n"
 }
 
