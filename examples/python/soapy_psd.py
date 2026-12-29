@@ -14,9 +14,9 @@ def setup_receiver(sdr, channel, freq_hz):
     use_agc = False                                             # Use or don't use the AGC
     # The wide channel parameters
     sdr.setGainMode(SOAPY_SDR_RX, channel, use_agc)             # Set the gain mode
-    sdr.setGain(SOAPY_SDR_RX, channel, 0)                      	# Set the gain
+    sdr.setGain(SOAPY_SDR_RX, channel, 50)                      # Set the gain (0 to 69 dB)
     sdr.setFrequency(SOAPY_SDR_RX, channel, freq_hz)            # Tune the LO
-    sdr.setBandwidth(SOAPY_SDR_RX, channel, 2500e5)
+    sdr.setBandwidth(SOAPY_SDR_RX, channel, 2.5e6)
     rx_stream = sdr.setupStream(SOAPY_SDR_RX, SOAPY_SDR_CS16, [channel])  # Setup data stream
     return rx_stream
 
@@ -35,7 +35,7 @@ rx_buff = np.empty(2 * N, np.int16)  # Create memory buffer for data stream
 freq = 915e6
 
 #  Initialize Soapy
-sdr = SoapySDR.Device(dict(driver="Cariboulite", channel="S1G"))
+sdr = SoapySDR.Device("driver=Cariboulite,channel=S1G")
 rx_stream = setup_receiver(sdr, rx_chan, freq)
 sdr.activateStream(rx_stream)
 

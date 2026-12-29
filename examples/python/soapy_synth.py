@@ -71,8 +71,8 @@ def setup_transmitter(sdr, freq_hz=900e6):
 #-----------------------
 def main():
 	#  Initialize CaribouLite Soapy
-	sdrS1G = SoapySDR.Device({"driver": "Cariboulite", "channel": "S1G"})
-	sdrHiF = SoapySDR.Device({"driver": "Cariboulite", "channel": "HiF"})
+	sdrS1G = SoapySDR.Device("driver=Cariboulite,channel=S1G")
+	sdrHiF = SoapySDR.Device("driver=Cariboulite,channel=HiF")
 	
 	synthStreamS1G = setup_transmitter(sdrS1G, 900e6)
 	synthStreamHiF = setup_transmitter(sdrHiF, 2400e6)

@@ -141,7 +141,7 @@ int main(int argc, char *argv[])
 
         // set the sample rate, frequency, ...
         device->setSampleRate(SOAPY_SDR_RX, 0, 2e6);    // needs to be sampled at 2MSPS
-        device->setBandwidth(SOAPY_SDR_RX, 0, 200e5);
+        device->setBandwidth(SOAPY_SDR_RX, 0, 2.5e6);
         device->setGainMode(SOAPY_SDR_RX, 0, false);
         device->setGain(SOAPY_SDR_RX, 0, 50);
         device->setFrequency(SOAPY_SDR_RX, 0, 1090e6);

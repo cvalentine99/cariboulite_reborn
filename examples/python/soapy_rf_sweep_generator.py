@@ -109,7 +109,7 @@ def main():
 	global step_Rate
 		
 	#  Initialize CaribouLite Soapy
-	sdrHiF = SoapySDR.Device({"driver": "Cariboulite", "channel": "HiF"})
+	sdrHiF = SoapySDR.Device("driver=Cariboulite,channel=HiF")
 	synthStreamHiF = setup_transmitter(sdrHiF, freq_KHz)
 
 	# create the window

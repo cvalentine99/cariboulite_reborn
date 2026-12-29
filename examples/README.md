@@ -9,7 +9,7 @@ Install CaribouLite first, see [installation.md](../installation.md). No `sudo` 
 | `cpp_api/async_sample_process` | Receives through a callback and processes the samples in another thread |
 | `cpp_api/sync_tx_api` | Shows that sending your own samples is refused. **It does not work in this version, on any board** |
 | `python` | SoapySDR scripts, see below |
-| `adsb_soapy` | Aircraft (ADS-B) receiver on 1090 MHz, uses SoapySDR |
+| `adsb_soapy` | Aircraft (ADS-B) receiver on 1090 MHz, uses SoapySDR. It starts and receives samples, but we have not seen it decode an aircraft yet |
 | `gr_lora_receiver` | **Unfinished, there is no LoRa code in it.** It only receives and counts samples |
 
 To build one of the C or C++ examples, go to its folder and run:

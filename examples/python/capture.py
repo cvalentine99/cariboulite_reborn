@@ -79,8 +79,8 @@ def draw_figure_with_toolbar(canvas, fig, canvas_toolbar):
 def setup_receiver(sdr, freq_hz):
 	use_agc = False
 	sdr.setGainMode(SOAPY_SDR_RX, 0, use_agc)
-	sdr.setGain(SOAPY_SDR_RX, 0, 0)
-	sdr.setBandwidth(SOAPY_SDR_RX, 0, 2500e5)
+	sdr.setGain(SOAPY_SDR_RX, 0, 50)
+	sdr.setBandwidth(SOAPY_SDR_RX, 0, 2.5e6)
 	sdr.setFrequency(SOAPY_SDR_RX, 0, freq_hz)
 	rx_stream = sdr.setupStream(SOAPY_SDR_RX, SOAPY_SDR_CS16, [0])
 	return rx_stream
@@ -128,8 +128,8 @@ def main():
     rx_buff = np.empty(2 * N, np.int16)  # Create memory buffer for data stream
 
     #  Initialize CaribouLite Soapy
-    #sdr = SoapySDR.Device({"driver": "Cariboulite", "channel": "S1G"})
-    sdr = SoapySDR.Device({"driver": "Cariboulite", "channel": "HiF"})
+    #sdr = SoapySDR.Device("driver=Cariboulite,channel=S1G")
+    sdr = SoapySDR.Device("driver=Cariboulite,channel=HiF")
     rx_stream = setup_receiver(sdr, 900e6)
     sensors_list = sdr.listSensors(SOAPY_SDR_RX, 0)
     

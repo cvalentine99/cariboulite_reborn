@@ -16,7 +16,7 @@ def MakeParameters():
 			"RxFrequencyHz": 915e6,
 			"UseAGC": True,
 			"Gain": 50.0,
-			"RXBandwidth": 0.02e6}
+			"RXBandwidth": 2.5e6}
     return params
 
 
@@ -63,7 +63,7 @@ if __name__ == "__main__":
     samples = np.empty(2 * params["NumOfComplexSample"], np.int16)
     
     #  Initialize Soapy
-    sdr = SoapySDR.Device(dict(driver=params["DriverName"], channel=params["ChannelName"]))
+    sdr = SoapySDR.Device("driver=%s,channel=%s" % (params["DriverName"], params["ChannelName"]))
     rxStream = SetupReceiver(sdr, params=params)
     sdr.activateStream(rxStream)
     
