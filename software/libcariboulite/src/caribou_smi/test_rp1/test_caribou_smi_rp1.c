@@ -32,6 +32,9 @@ static struct
     volatile int radio_on;
     volatile int overflow_once;
     volatile int fail;
+    volatile int lose_edges;  // read clock edges the FPGA doesn't see
+    volatile int lose_at, lose_at_edges, lose_after;    // the same, from this word on, some chunks later
+    volatile int lose_on_enable, lose_on_enable_edges;  // the same, the next few times it is enabled
 
     // pins
     int level[28], is_out[28];
@@ -97,7 +100,11 @@ static void tick(uint32_t *out, int *got)
     if (s.delay) { s.delay--; return; }
     uint16_t op = s.prog[s.pc];
     int soe = (op >> 12) & 1;
-    if (s.soe && !soe) fpga_clock_fell();
+    if (s.soe && !soe)
+    {
+        if (s.lose_edges) s.lose_edges--;
+        else fpga_clock_fell();
+    }
     s.soe = soe;
     if ((op & 0xE0FF) == (0x2080 | 24))         // wait 1 gpio 24
     {
@@ -140,17 +147,24 @@ void pio_sm_set_consecutive_pindirs(PIO p, uint sm, uint b, uint n, bool o) { (v
 void pio_gpio_init(PIO p, uint pin) { (void)p; CHECK(pin == 6); }
 int pio_sm_config_xfer_flags(PIO p, uint sm, uint d, uint z, uint n, uint f)
 { (void)p; (void)sm; (void)d; (void)z; (void)n; CHECK(f == (PIO_DMA_CYCLIC | PIO_DMA_FORCE_HEAVY)); return 0; }
-void pio_sm_set_enabled(PIO p, uint sm, bool on) { (void)p; (void)sm; s.enabled = on; }
+void pio_sm_set_enabled(PIO p, uint sm, bool on)
+{
+    (void)p; (void)sm;
+    if (on && s.lose_on_enable) { s.lose_on_enable--; s.lose_edges = s.lose_on_enable_edges; }
+    s.enabled = on;
+}
 
 int pio_sm_xfer_data(PIO p, uint sm, uint dir, uint bytes, void *data)
 {
     (void)p; (void)sm; (void)dir;
     uint32_t *out = data;
+    if (s.lose_after) s.lose_after--;
     // blocks for good while nothing comes, like the real one
     int skip = s.overflow_once ? 2 : 0;     // chunks overwritten before we got here
     for (uint i = 0; i < bytes / 4 * (1 + skip); )
     {
         int got = 0; uint32_t w = 0;
+        if (s.lose_at_edges && !s.lose_after && i == (uint)s.lose_at) { s.lose_edges = s.lose_at_edges; s.lose_at_edges = 0; }
         while (!s.enabled || !s.radio_on) { if (s.fail) return -EIO; usleep(500); }
         if (s.fail) return -EIO;
         // cancelling the thread must not cut the simulated hardware short
@@ -180,11 +194,13 @@ void io_utils_setup_gpio(int g, io_utils_dir_en d, io_utils_pull_en p)
 
 //=================================== the tests ===================================
 static uint32_t buf[32768];
+static int garbage;     // words without the sync bits in the last breaks()
 
 // reads n samples and counts places where the counter doesn't go up by one
 static int breaks(caribou_smi_rp1_st *dev, size_t n, uint32_t *first)
 {
     int bad = 0; uint32_t prev = 0;
+    garbage = 0;
     size_t done = 0;
     while (done < n)
     {
@@ -192,7 +208,7 @@ static int breaks(caribou_smi_rp1_st *dev, size_t n, uint32_t *first)
         if (r <= 0) return -1;
         for (int i = 0; i < r / 4; i++, done++)
         {
-            if ((buf[i] & 0xC001C000) != 0x80004000) bad++;
+            if ((buf[i] & 0xC001C000) != 0x80004000) { bad++; garbage++; }
             uint32_t v = decode(buf[i]);
             if (done && v != ((prev + 1) & 0x3FFFFFF)) bad++;
             if (!done && first) *first = v;
@@ -255,6 +271,69 @@ int main(void)
     }
     printf("works with FPGA output delays up to %d ns\n", slowest * 5);
     CHECK(slowest >= 6);
+
+    // the FPGA misses read clock edges: reported, and one gap in the samples
+    for (int d = 5; d <= slowest; d++)
+    {
+        for (int n = 1; n <= 4; n++)
+        {
+            reset(0); s.out_delay = d;
+            caribou_smi_rp1_st *dev = caribou_smi_rp1_open();
+            caribou_smi_rp1_start(dev, 0);
+            CHECK(breaks(dev, 20000, NULL) == 0);
+            s.lose_edges = n;
+            while (s.lose_edges) usleep(100);
+            usleep(20000);
+            caribou_smi_rp1_flush(dev);
+            int b = breaks(dev, 200000, NULL);
+            // 4 is a whole sample, which can't be noticed
+            uint32_t dropped = caribou_smi_rp1_get_dropped(dev);
+            if (b > 1 || (n < 4 && dropped == 0)) printf("delay %d ns, %d edges lost: %d breaks, %u reported\n", d * 5, n, b, dropped);
+            CHECK(b >= 0 && b <= 1 && (n == 4 || dropped > 0));
+            caribou_smi_rp1_close(dev);
+        }
+    }
+
+    // it misses more of them just as it has been put back in step
+    for (int n = 1; n < 4; n++)
+    {
+        for (int again = 1; again <= 2; again++)
+        {
+            reset(0);
+            caribou_smi_rp1_st *dev = caribou_smi_rp1_open();
+            caribou_smi_rp1_start(dev, 0);
+            CHECK(breaks(dev, 20000, NULL) == 0);
+            s.lose_on_enable_edges = n;
+            s.lose_on_enable = again;
+            s.lose_edges = 1;
+            breaks(dev, 600000, NULL);      // time to recover
+            int b = breaks(dev, 200000, NULL);
+            if (b) printf("%d edges lost %d times while getting back in step: %d breaks\n", n, again, b);
+            CHECK(b == 0 && s.lose_on_enable == 0);
+            caribou_smi_rp1_close(dev);
+        }
+    }
+
+    // it happens elsewhere in a chunk: no garbage is passed on. In the last 8
+    // words it goes unnoticed until the next chunk, so those aren't tried.
+    for (int n = 1; n < 4; n++)
+    {
+        static const int at[] = { 0, 1, 1000, 1800, 1860, 1920, 2000, 2030 };
+        for (size_t i = 0; i < sizeof(at) / sizeof(at[0]); i++)
+        {
+            reset(0);
+            caribou_smi_rp1_st *dev = caribou_smi_rp1_open();
+            caribou_smi_rp1_start(dev, 0);
+            CHECK(breaks(dev, 20000, NULL) == 0);
+            s.lose_at = at[i];
+            s.lose_after = 4;
+            s.lose_at_edges = n;
+            int b = breaks(dev, 300000, NULL);
+            if (b != 1 || garbage) printf("%d edges lost at word %d: %d breaks, %d words of garbage\n", n, at[i], b, garbage);
+            CHECK(b == 1 && garbage == 0 && caribou_smi_rp1_get_dropped(dev) == 1);
+            caribou_smi_rp1_close(dev);
+        }
+    }
 
     // radio silent: read times out, and stopping doesn't hang
     reset(0); s.radio_on = 0;

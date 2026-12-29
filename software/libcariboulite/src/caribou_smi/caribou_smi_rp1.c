@@ -24,6 +24,7 @@
 #define PIN_READ_REQ    24      // high while the FPGA has samples waiting
 
 #define SAMPLE_BYTES    4
+#define IS_SAMPLE(s)    (((s) & 0xC001C000) == 0x80004000)
 
 //=========================================================================
 void caribou_smi_rp1_setup_ios(void)
@@ -62,7 +63,7 @@ int caribou_smi_rp1_find_alignment(const uint8_t* buffer, size_t len)
         {
             uint32_t s;
             memcpy(&s, buffer + offs + i * SAMPLE_BYTES, sizeof(s));
-            if ((s & 0xC001C000) == 0x80004000) match++;
+            if (IS_SAMPLE(s)) match++;
         }
         if (match > best)
         {
@@ -117,12 +118,23 @@ static const uint16_t rx_instructions[] =
 // Chunks to look for whole samples in before passing data on regardless
 #define ALIGN_TRIES     8
 
+// Times to bring the FPGA back in step before doing without
+#define MAX_REALIGNS    4
+
+// Words at the end of a chunk that are looked at separately, see lost_step
+#define TAIL_WORDS      16
+
 struct caribou_smi_rp1
 {
     bool running;
     PIO pio;
     int sm;
+    uint prog_offs;
+    pio_sm_config config;
     pthread_t thread;
+
+    pthread_mutex_t bus_mtx;        // guards stopping and the clock pin
+    bool stopping;
 
     pthread_mutex_t mtx;            // guards everything below
     pthread_cond_t data_ready;
@@ -171,6 +183,39 @@ static void align_fpga(void)
 }
 
 //=========================================================================
+/*
+ * Sets the state machine to its first instruction and gives it the clock pin.
+ * The pin is high at that time, so that this causes no edge.
+ */
+static void prepare_sm(caribou_smi_rp1_st* dev)
+{
+    pio_sm_init(dev->pio, dev->sm, dev->prog_offs, &dev->config);
+    pio_sm_set_pins_with_mask(dev->pio, dev->sm, 1u << PIN_SOE, 1u << PIN_SOE);
+    pio_sm_set_consecutive_pindirs(dev->pio, dev->sm, PIN_SOE, 1, true);
+    pio_gpio_init(dev->pio, PIN_SOE);
+}
+
+//=========================================================================
+/*
+ * Brings the FPGA and the state machine back in step while receiving. Finding
+ * the samples again in the data is not enough, see align_fpga.
+ */
+static void realign(caribou_smi_rp1_st* dev)
+{
+    pthread_mutex_lock(&dev->bus_mtx);
+    if (!dev->stopping)
+    {
+        pio_sm_set_enabled(dev->pio, dev->sm, false);
+        io_utils_write_gpio(PIN_SOE, 1);
+        io_utils_setup_gpio(PIN_SOE, io_utils_dir_output, io_utils_pull_up);
+        align_fpga();
+        prepare_sm(dev);
+        pio_sm_set_enabled(dev->pio, dev->sm, true);
+    }
+    pthread_mutex_unlock(&dev->bus_mtx);
+}
+
+//=========================================================================
 static void ring_push(caribou_smi_rp1_st* dev, const uint8_t* data, size_t len)
 {
     pthread_mutex_lock(&dev->mtx);
@@ -192,6 +237,33 @@ static void ring_push(caribou_smi_rp1_st* dev, const uint8_t* data, size_t len)
 }
 
 //=========================================================================
+static size_t count_bad(const uint8_t* data, size_t len)
+{
+    size_t bad = 0;
+    for (size_t i = 0; i < len; i += SAMPLE_BYTES)
+    {
+        uint32_t s;
+        memcpy(&s, data + i, sizeof(s));
+        if (!IS_SAMPLE(s)) bad++;
+    }
+    return bad;
+}
+
+//=========================================================================
+/*
+ * Whether a byte went missing on the way, which turns everything after it into
+ * garbage. The end is looked at separately: when it happens near the end of a
+ * chunk, the chunk as a whole is still mostly good. Only the last few words
+ * (half of TAIL_WORDS) can still slip through.
+ */
+static bool lost_step(const uint8_t* data, size_t len)
+{
+    const size_t tail = TAIL_WORDS * SAMPLE_BYTES;
+    if (count_bad(data, len) * 10 > len / SAMPLE_BYTES) return true;
+    return len >= tail && count_bad(data + len - tail, tail) > TAIL_WORDS / 2;
+}
+
+//=========================================================================
 static void* rx_thread(void* arg)
 {
     caribou_smi_rp1_st* dev = arg;
@@ -201,6 +273,9 @@ static void* rx_thread(void* arg)
     size_t held = 0;
     int offset = -1;
     int tries = 0;
+    int max_tries = ALIGN_TRIES;
+    int realigns = 0;
+    bool aligned = false;
     int old;
 
     pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &old);
@@ -242,21 +317,58 @@ static void* rx_thread(void* arg)
         if (offset < 0)
         {
             // Normally 0, see align_fpga. If that found no samples to go by,
-            // the offset is what it is, and stays the same. This first chunk
-            // also holds what the FPGA's FIFO had left over from before the
-            // start, so it is not passed on.
+            // do it again now that there are some. This first chunk also
+            // holds what the FPGA's FIFO had left over from before the start,
+            // so it is not passed on.
             offset = caribou_smi_rp1_find_alignment(data, len);
-            if (offset < 0 && ++tries < ALIGN_TRIES) continue;
+            bool give_up = offset != 0 && ++tries >= max_tries;
+            if (offset > 0 && (realigns == 0 || (give_up && realigns < MAX_REALIGNS)))
+            {
+                realign(dev);
+                realigns++;
+                // the kernel may still hold a ring full from before
+                max_tries = DMA_CHUNKS + ALIGN_TRIES;
+                tries = 0;
+                offset = -1;
+                continue;
+            }
+            if (offset != 0 && !give_up)
+            {
+                offset = -1;
+                continue;
+            }
             if (offset < 0)
             {
                 ZF_LOGW("the received data doesn't look like samples");
                 offset = 0;
+                continue;
             }
-            else if (offset > 0)
+            aligned = true;
+            if (offset > 0)
             {
                 ZF_LOGW("the FPGA is %d bytes out of step, samples may be doubled", offset);
             }
             continue;
+        }
+
+        if (!aligned)
+        {
+            // Given up on, but go on with whole samples as soon as there are any
+            int found = caribou_smi_rp1_find_alignment(data, len);
+            if (found >= 0)
+            {
+                held = 0;
+                tries = 0;
+                max_tries = ALIGN_TRIES;
+                realigns = 0;
+                offset = -1;
+                if (found == 0)
+                {
+                    offset = 0;
+                    aligned = true;
+                }
+                continue;
+            }
         }
 
         if (held)
@@ -271,6 +383,24 @@ static void* rx_thread(void* arg)
         }
         held = len % SAMPLE_BYTES;
         len -= held;
+
+        // A byte lost on the way shifts everything after it. Report the gap
+        // and find the samples again, instead of passing on garbage.
+        if (aligned && lost_step(data, len))
+        {
+            ZF_LOGW("lost step with the FPGA, looking for the samples again");
+            pthread_mutex_lock(&dev->mtx);
+            dev->dropped++;
+            pthread_mutex_unlock(&dev->mtx);
+            realign(dev);
+            realigns = 1;
+            max_tries = DMA_CHUNKS + ALIGN_TRIES;
+            aligned = false;
+            offset = -1;
+            tries = 0;
+            held = 0;
+            continue;
+        }
         ring_push(dev, data, len);
         memcpy(buffer + SAMPLE_BYTES - held, data + len, held);
     }
@@ -297,6 +427,7 @@ caribou_smi_rp1_st* caribou_smi_rp1_open(void)
     pthread_cond_init(&dev->data_ready, &attr);
     pthread_condattr_destroy(&attr);
     pthread_mutex_init(&dev->mtx, NULL);
+    pthread_mutex_init(&dev->bus_mtx, NULL);
 
     caribou_smi_rp1_setup_ios();
     return dev;
@@ -309,6 +440,7 @@ void caribou_smi_rp1_close(caribou_smi_rp1_st* dev)
     caribou_smi_rp1_stop(dev);
     pthread_cond_destroy(&dev->data_ready);
     pthread_mutex_destroy(&dev->mtx);
+    pthread_mutex_destroy(&dev->bus_mtx);
     free(dev->ring);
     free(dev);
 }
@@ -350,23 +482,22 @@ int caribou_smi_rp1_start(caribou_smi_rp1_st* dev, int channel)
     sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_RX);
     sm_config_set_wrap(&c, offs, offs + RX_LENGTH - 1);
     sm_config_set_clkdiv(&c, 1.0f);
-    pio_sm_init(pio, sm, offs, &c);
 
-    // Take the clock pin over while it is high, to not cause an edge
-    pio_sm_set_pins_with_mask(pio, sm, 1u << PIN_SOE, 1u << PIN_SOE);
-    pio_sm_set_consecutive_pindirs(pio, sm, PIN_SOE, 1, true);
-    pio_gpio_init(pio, PIN_SOE);
+    dev->pio = pio;
+    dev->sm = sm;
+    dev->prog_offs = offs;
+    dev->config = c;
+    dev->stopping = false;
+    prepare_sm(dev);
 
     int ret = pio_sm_config_xfer_flags(pio, sm, PIO_DIR_FROM_SM, DMA_CHUNK, DMA_CHUNKS,
                                        PIO_DMA_CYCLIC | PIO_DMA_FORCE_HEAVY);
     if (ret < 0 || pio_get_error(pio))
     {
-        ZF_LOGE("couldn't set up the sample DMA (%s), kernel 6.18 or later is needed", strerror(-ret));
+        ZF_LOGE("couldn't set up the sample DMA (%s), kernel 6.18.60 or later is needed", strerror(-ret));
         goto fail;
     }
 
-    dev->pio = pio;
-    dev->sm = sm;
     dev->written = dev->consumed = 0;
     dev->dropped = 0;
     dev->error = 0;
@@ -402,9 +533,12 @@ int caribou_smi_rp1_stop(caribou_smi_rp1_st* dev)
 {
     if (!dev->running) return 0;
 
+    pthread_mutex_lock(&dev->bus_mtx);
+    dev->stopping = true;
     pio_sm_set_enabled(dev->pio, dev->sm, false);
     // Before the PIO lets go of the clock pin
     caribou_smi_rp1_setup_ios();
+    pthread_mutex_unlock(&dev->bus_mtx);
 
     pthread_cancel(dev->thread);
     pthread_join(dev->thread, NULL);
