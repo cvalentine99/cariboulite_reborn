@@ -17,61 +17,86 @@ CaribouLite is an affordable, educational, open-source SDR evaluation platform a
   </tr>
 </table>
 
-## NOTE: No Support for RPI-5
-Due to the architectural changes in RPI5 - the new I/O controller called "RP1" chip, CaribouLite is not supported on RPI5. We assume that the reason is the removal of the SMI interface altogether from the external interfaces by Broadcomm's team.
-So, if you intend to use CaribouLite on RPI5 please don't - it won't work. Why was the SMI interface deprecated by Broadcomm (either from its hardware or kernel SW support)? Most probably due to the same reason this interface was not documented in the first place - no interest in supporting a high-speed external interface within the 40-pin connector.
+## Raspberry Pi 5: it receives
+This is a modified version of [CaribouLabs' CaribouLite](https://github.com/cariboulabs/cariboulite) that also **receives on the Raspberry Pi 5**. The Pi 5 has no SMI bus, which is what CaribouLite used to move its samples. Here the PIO block in the Pi 5's RP1 chip reads the same pins instead, with no kernel module and no `sudo`.
 
-Edit: The workaround we are working to support RPI5 anyway - trying to utilize the Display and Camera I/O pins from the 40-pin connector to stream information - FPGA + Kernel module adaptation.
+| | Raspberry Pi 5 |
+|---|---|
+| Receive, both channels, up to 4 MSPS | Works, tested on a Pi 5 with the full (6 GHz) board |
+| Both channels at the same time | No, one at a time (on every Pi) |
+| Receive above 2495 MHz | Not proven. The one board we have hears nothing up there, probably a hardware fault on that board |
+| Sending your own samples | **Does not work on any Pi in this version.** The software refuses it |
+| Sending a plain carrier (`CW=1`, the CW and synthesizer menus) | **These switch on a real transmitter.** Not tested on the Pi 5 |
+| Compute Module 5, 2.4 GHz-only (ISM) board | Not tested |
+| Raspberry Pi 4 and older | Still in the code, but the changes made here have not been tested on them |
 
-# Getting Started & Installation
-Use the following steps to install the CaribouLite on your choice of RPI board
-1. Mount the CaribouLite on a **un-powered** RPI device using the 40-pin header.
-2. Power the RPI device, wait for it to finish boot sequence.
-3. Clone this repository into a local directory of your choise (in this case `~/projects`)
-```
-mkdir ~/projects
-cd ~/projects
-git clone https://github.com/cariboulabs/cariboulite
-cd cariboulite
-```
-4. Use the following setup command (**note: don't `sudo` it**):
+Found something that works or doesn't on a board we don't have? Please open an issue.
+
+# Getting Started on a Raspberry Pi 5
+**Only fit or remove the HAT with the power unplugged.**
+
+1. Install the current 64-bit Raspberry Pi OS (Debian 13 "Trixie"; Lite is fine) and update it. `uname -r` must show **6.18 or later**.
     ```
-    install.sh
+    sudo apt update && sudo apt full-upgrade
     ```
+2. Edit `/boot/firmware/config.txt`:
+   - Make this the **very first line**, with nothing after the `=`. It stops the settings stored on the HAT from taking over the SPI pins.
+      ```
+      dtoverlay=
+      ```
+   - Put this at the **end** of the file:
+      ```
+      [all]
+      dtoverlay=spi1-3cs
+      ```
+   - Leave `dtparam=spi=on` and `dtparam=i2c_arm=on` switched off (commented out). CaribouLite uses those pins for its samples.
+3. Shut down, unplug the power, fit the HAT, and power up again. This should now list three devices:
+    ```
+    ls /dev/spidev1.*
+    ```
+4. Get the code and run the installer as your normal user, without `sudo`. It asks for your password when it needs it, checks the settings above, and never edits `config.txt` itself.
+    ```
+    sudo apt install git
+    git clone --recursive https://github.com/cvalentine99/cariboulite_reborn.git
+    cd cariboulite_reborn
+    ./install.sh
+    ```
+5. See if the radio is there:
+    ```
+    SoapySDRUtil --find="driver=Cariboulite"
+    ```
+    It should list two radios, `S1G` and `HiF`. Any SoapySDR program can now use them.
 
-The setup script **requires internet connection** and it follows the following automatic steps:
-1. **Dependencies** installation (apt)
-2. **Soapy API tools installation** (SoapySDR and SoapyRemote) - only if they are not currently present in the system. Installation from code.
-3. **Internal dependencies installation**
-   1. Utilities and tools
-   2. IIR DSP library
-   3. SMI stream device module (kernel object) blob generation
-4. **Main software** and SoapyAPI compilation and installation
-5. **Raspberry PI configuration** verification. Note - the installer doesn't not actively change the RPI's configuration to fit to CaribouLite. It just checks the `/boot/config.txt` configuration file and raises warning when problem is detected. Then the user shall need to adjust the parameters accordingly.
+To test the board without SoapySDR, build the receive-only check in `software/libcariboulite/test` with `./pi5_bringup.sh`, then run `./pi5_bringup`.
 
-Note: the user will be requested to enter their password during the installation process.
+## Good to know
+- **Sample rates**: 4000, 2000, 1333, 1000, 800, 667, 500 and 400 kSPS. Any other rate becomes 4 MSPS, with a warning in the log. Tell programs that expect something else, for example `rtl_433 -d driver=Cariboulite -s 1000k`.
+- **One program at a time.** A second one is refused while the first is running. `SoapySDRUtil --find` still lists the radios then, but they can't be opened.
+- **Transmitting**: check what is allowed where you live, and use a dummy load. If a transmitting program is killed with `kill -9`, its carrier can stay on. Run `SoapySDRUtil --find` once to reset the radio, or remove the power.
+- **HiF channel**: tune again after switching between receive and CW. The antenna path is only set while tuning.
 
-## Installation Troubleshooting
-1. **Modules**: Both the `spi` and `arm-i2c` dtoverlays should be disabled to run CaribouLite properly. The `libcariboulite` doen't use them. It uses direct access to `/dev/mem` to expose these peripherals (through the `pigpio` library).
-The interfaces can be disabled (or enabled back whenever needed) by either directly editing the `/dev/config.txt` file or by using the `sudo raspi-config` command. The latter is the preferred choice as it is straight forward, less error prone and it works on all RaspberryPi's OS distributions (including DragonOS).
-If the direct editing path has been chosen (`/boot/config.txt`), the following lines
-should be commented out:
-`#dtparam=spi=on`
-`#dtparam=i2c_arm=on`
+## If it doesn't work
+| What you see | What to do |
+|---|---|
+| No CaribouLite HAT found | Unplug the power, press the HAT down evenly on all 40 pins, start again |
+| Can't open `/dev/spidev1.0` | Check both `dtoverlay` lines above and reboot. `groups` must list `spi` |
+| Couldn't open the PIO, or `/dev/gpiomem0` | `groups` must list `gpio`. Add yourself with `sudo usermod -aG gpio,spi $USER`, then log out and in |
+| Kernel 6.18 or later is needed | Update as in step 1 and reboot |
+| Built without PIO support | `sudo apt install libpio-dev`, then run `./install.sh` again |
+| Another program is using the CaribouLite | Close the other program |
+| `dmesg` says "requested source burst length 8 exceeds supported burst length 7 - data may be lost" | Ignore it. It is a false alarm in some kernels (6.18.65 for one), [already fixed](https://github.com/raspberrypi/linux/commit/ad827f9fe71a185e6e0ac34b14a91a38c99a9ca3) for later ones. We numbered every sample to check, and none were lost |
+| `dmesg` says "Undervoltage detected!" | The Pi isn't getting enough power. Use a 5 V 5 A supply made for the Pi 5, plugged straight into the Pi |
 
-2. **Kernel headers** - `libcariboulite` loads a custom kernel module (`smi_stream_dev`) during startup. The kernel module sources are location in : **`/software/libcariboulite/caribou_smi/kernel`**. Recompilation of these .ko obejcts is needed whenever software is pulled. This requires currently to have the local host system to have the kernel headers installed. In addition, upgrading the kernel will require recompilation with the updated kernel headers. Once the `smi_stream_dev` is listed inside the main kernel tree, this process will become redundant.
+# Raspberry Pi 4 and older
+These use the SMI bus and a kernel module. Follow [installation.md](installation.md). Two differences from the Pi 5: do **not** add the empty `dtoverlay=` line, because these boards need the settings stored on the HAT, and run `./install.sh` again after every kernel update, because the module is built for one kernel.
 
-3. **sudo**ing - Currently hardware is accessed through the PIGPIO library. It should be given a root access to control the low level interfaces through the `/dev/mem` device. The relevant part of the software that is concerned in this matter is the "io_utils" sub-module. Once this module is re-designed to access the hardware through the "gpiomem" and "spidev" modules, this restrictions shall be mitigated (by the definitions of `udev` rules).
-So currently, sudo'ing is needed whenever CaribouLite is accessed (including sudo'ing python...).
-
-
-To compile the API library and SoapySDR API from code please click [here](/software/libcariboulite/README.md)
+To build the library by hand on any Pi, see [its README](software/libcariboulite/README.md).
 
 # SMI Interface
 
-Unlike many other HAT projects, CaribouLite utilizes the **SMI** (Secondary Memory Interface) present on all the 40-pin RPI versions. This interface is not thoroughly documented by both Raspberry-Pi documentation and Broadcomm's reference manuals. An amazing work done by [Lean2](https://iosoft.blog/2020/07/16/raspberry-pi-smi/) (code in [git repo](https://github.com/jbentham/rpi)) in hacking this interface has contributed to CaribouLite's technical feasibility. A deeper overview of the interface is provided by G.J. Van Loo, 2017 [Secondary_Memory_Interface.pdf](docs/smi/Secondary%20Memory%20Interface.pdf). The SMI interface allows exchanging up to ~500 Mbit/s (depending on the FPGA, data-bus width, etc.) between the RPI and the HAT, and yet, the results vary between the different versions of RPI. The results further depend on the specific RPI version's DMA speeds.
+Unlike many other HAT projects, CaribouLite utilizes the **SMI** (Secondary Memory Interface) present on the 40-pin RPI versions up to the Pi 4. (The Pi 5 has no SMI; there this software uses the PIO block of the RP1 chip.) This interface is not thoroughly documented by both Raspberry-Pi documentation and Broadcomm's reference manuals. An amazing work done by [Lean2](https://iosoft.blog/2020/07/16/raspberry-pi-smi/) (code in [git repo](https://github.com/jbentham/rpi)) in hacking this interface has contributed to CaribouLite's technical feasibility. A deeper overview of the interface is provided by G.J. Van Loo, 2017 "Secondary Memory Interface". The SMI interface allows exchanging up to ~500 Mbit/s (depending on the FPGA, data-bus width, etc.) between the RPI and the HAT, and yet, the results vary between the different versions of RPI. The results further depend on the specific RPI version's DMA speeds.
 
-The SMI interface can be accessed from the user space Linux applications as shown in [Lean2](https://iosoft.blog/2020/07/16/raspberry-pi-smi/), but Broadcomm also provided a neat minimal charachter device interface in the `/dev` directory using the `open`, `close`, `write`, `read`, and `ioctl` system calls. More on this interesting interface in the [designated readme file](software/libcariboulite/src/caribou_smi/index.md). This device driver needs to be loaded using `modprobe`.
+The SMI interface can be accessed from the user space Linux applications as shown in [Lean2](https://iosoft.blog/2020/07/16/raspberry-pi-smi/), but Broadcomm also provided a neat minimal charachter device interface in the `/dev` directory using the `open`, `close`, `write`, `read`, and `ioctl` system calls. This device driver needs to be loaded using `modprobe`.
 
 More information on this interface can be found [here (HW side)](docs/smi/README.md) and [here (SW side)](software/libcariboulite/src/caribou_smi/README.md).
 
@@ -86,7 +111,7 @@ More information on this interface can be found [here (HW side)](docs/smi/README
 </table>
 
 # Hardware Revisions
-The board first prototyping (**Red**) revision ([REV1](hardware/rev1)) has been produced and tested to meet our vision on the board's capabilities. This revision was used to test its RF parts, the digital parts, and to develop its firmware and software support over the RPI.
+The board first prototyping (**Red**) revision (REV1) has been produced and tested to meet our vision on the board's capabilities. This revision was used to test its RF parts, the digital parts, and to develop its firmware and software support over the RPI.
 
 
 <table>
@@ -105,8 +130,8 @@ The second revision ([REV2](hardware/rev2)) - **White** - was then designed to f
 2. Removing FPGA flash - redundant given the fact that the the RPI configures the FPGA in <1sec over SPI. Even if we have a whole library of custom made FPGA firmware files, switching between them is as simple and fast as a single linux command.
 3. Board layout improvements and overlays (silkscreen) beautification (including logo).
 4. A single system level 3.3V power (while the FPGA still receives 2.5V and 1.2V for its core). A linear regulator (rather than a switching DC-DC) was used to reduce conducted (power and ground) noise levels.
-5. Top and bottom EMI sheilding option - the EMI/RFI shield design models are provided in the [3d directory](hardware/rev2/3d/)
-6. More detailed changes in the [schematics](hardware/rev2/schematics/cariboulite_r2_sch.PDF).
+5. Top and bottom EMI sheilding option - the EMI/RFI shield design models are provided in CaribouLabs' [hardware repository](https://github.com/cariboulabs/cariboulite_hw)
+6. More detailed changes in the schematics in the same repository.
 
 In summary, in CaribouLite-Rev2.5 PCB design has been thoroughly re-thought to meet its educational needs with performance in mind. The RF path has been annotated with icons to ease the orientation in the schematics sheets, friendly silk writing was added describing system's components by their functionality rather than logical descriptors, and more.
 
@@ -161,7 +186,7 @@ The gaps are defined by the design constraints of the system and may not exist i
 - 65536 Total RAM bits
 - 67 I/Os, Temp: -40-100 degC
 
-<B>Applicable RPI models</B>: RPI_1(B+/A+), RPI_2B, RPI_Zero(Zero/W/WH), RPI_3(B/A+/B+), RPI_4B
+<B>Applicable RPI models</B>: RPI_1(B+/A+), RPI_2B, RPI_Zero(Zero/W/WH), RPI_3(B/A+/B+), RPI_4B, RPI_5 (receive only, see above)
 
 Parameter                  |  Sub-1GHz                    | Wide Tuning Channel
 ---------------------------|------------------------------|------------------------------------------------------------------
@@ -186,5 +211,9 @@ No Warranty: THE SUBJECT CONTENTS ARE PROVIDED "AS IS" WITHOUT ANY WARRANTY OF A
 
 Waiver and Indemnity: RECIPIENT AGREES TO WAIVE ANY AND ALL CLAIMS AGAINST THE REPOSITORY OWNERS AND CONTRIBUTORS, THEIR CONTRACTORS AND SUBCONTRACTORS, AS WELL AS ANY PRIOR RECIPIENT. IF RECIPIENT'S USE OF THE SUBJECT CONTENTS RESULTS IN ANY LIABILITIES, DEMANDS, DAMAGES, EXPENSES OR LOSSES ARISING FROM SUCH USE, INCLUDING ANY DAMAGES FROM PRODUCTS BASED ON, OR RESULTING FROM, RECIPIENT'S USE OF THE SUBJECT CONTENTS, RECIPIENT SHALL INDEMNIFY AND HOLD HARMLESS THE REPOSITORY OWNERS AND CONTRIBUTORS, THEIR CONTRACTORS AND SUBCONTRACTORS, AS WELL AS ANY PRIOR RECIPIENT, TO THE EXTENT PERMITTED BY LAW.
 
-# License
+# License and origin
+CaribouLite was created by CaribouLabs Ltd. (David Michaeli and contributors): https://github.com/cariboulabs/cariboulite. This is a modified version. It adds receive support for the Raspberry Pi 5 and fixes to the library, driver and installer; the git history lists every change. CaribouLabs is not involved in it and does not endorse it.
+
+Some files carry their own license at the top of the file (for example the RFFC507x driver, `io_utils/rpi/rpi.c`, the kernel module and `gr-caribouLite`, which use the GPL). Those terms apply to those files.
+
 <a rel="license" href="http://creativecommons.org/licenses/by-sa/4.0/"><img alt="Creative Commons License" style="border-width:0" src="https://i.creativecommons.org/l/by-sa/4.0/88x31.png" /></a><br />This work is licensed under a <a rel="license" href="http://creativecommons.org/licenses/by-sa/4.0/">Creative Commons Attribution-ShareAlike 4.0 International License</a>.
