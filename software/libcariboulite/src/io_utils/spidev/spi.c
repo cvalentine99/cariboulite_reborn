@@ -17,7 +17,7 @@
 // * spi_mode may have next mask: SPI_LOOP | SPI_CPHA | SPI_CPOL |
 //   SPI_LSB_FIRST | SPI_CS_HIGH SPI_3WIRE | SPI_NO_CS | SPI_READY
 //   or 0 by zefault
-int spi_init(spi_t *self,
+int spidev_init(spi_t *self,
              const char *device, // filename like "/dev/spidev0.0"
              int mode,           // SPI_* (look "linux/spi/spidev...")
              int bits,           // bits per word (usually 8)
@@ -27,7 +27,7 @@ int spi_init(spi_t *self,
   self->fd = open(device, O_RDWR);
   if (self->fd < 0)
   {
-    SPI_DBG("error in spi_init(): failed to open the bus");
+    SPI_DBG("error in spidev_init(): failed to open the bus");
     return SPI_ERR_OPEN;
   }
 
@@ -35,21 +35,21 @@ int spi_init(spi_t *self,
   self->mode = (__u8)mode;
   if (ioctl(self->fd, SPI_IOC_WR_MODE, &self->mode) < 0)
   {
-    SPI_DBG("error in spi_init(): can't set bus mode");
+    SPI_DBG("error in spidev_init(): can't set bus mode");
     return SPI_ERR_SET_MODE;
   }
 
   // get mode
   if (ioctl(self->fd, SPI_IOC_RD_MODE, &self->mode) < 0)
   {
-    SPI_DBG("error in spi_init(): can't get bus mode");
+    SPI_DBG("error in spidev_init(): can't get bus mode");
     return SPI_ERR_GET_MODE;
   }
 
   // get "LSB first"
   if (ioctl(self->fd, SPI_IOC_RD_LSB_FIRST, &self->lsb) < 0)
   {
-    SPI_DBG("error in spi_init(): can't get 'LSB first'");
+    SPI_DBG("error in spidev_init(): can't get 'LSB first'");
     return SPI_ERR_GET_LSB;
   }
 
@@ -59,7 +59,7 @@ int spi_init(spi_t *self,
     self->bits = (__u8)bits;
     if (ioctl(self->fd, SPI_IOC_WR_BITS_PER_WORD, &self->bits) < 0)
     {
-      SPI_DBG("error in spi_init(): can't set bits per word");
+      SPI_DBG("error in spidev_init(): can't set bits per word");
       return SPI_ERR_SET_BITS;
     }
   }
@@ -67,7 +67,7 @@ int spi_init(spi_t *self,
   // get bits per word
   if (ioctl(self->fd, SPI_IOC_RD_BITS_PER_WORD, &self->bits) < 0)
   {
-    SPI_DBG("error in spi_init(): can't get bits per word");
+    SPI_DBG("error in spidev_init(): can't get bits per word");
     return SPI_ERR_GET_BITS;
   }
 
@@ -77,7 +77,7 @@ int spi_init(spi_t *self,
     self->speed = (__u32)speed;
     if (ioctl(self->fd, SPI_IOC_WR_MAX_SPEED_HZ, &self->speed) < 0)
     {
-      SPI_DBG("error in spi_init(): can't set max speed [Hz]");
+      SPI_DBG("error in spidev_init(): can't set max speed [Hz]");
       return SPI_ERR_SET_SPEED;
     }
   }
@@ -85,7 +85,7 @@ int spi_init(spi_t *self,
   // get max speed [Hz]
   if (ioctl(self->fd, SPI_IOC_RD_MAX_SPEED_HZ, &self->speed) < 0)
   {
-    SPI_DBG("error in spi_init(): can't get max speed [Hz]");
+    SPI_DBG("error in spidev_init(): can't get max speed [Hz]");
     return SPI_ERR_SET_SPEED;
   }
 
@@ -94,20 +94,20 @@ int spi_init(spi_t *self,
   return SPI_ERR_NONE;
 }
 
-int spi_set_mode(spi_t *self, int mode)
+int spidev_set_mode(spi_t *self, int mode)
 {
   // set mode
   self->mode = (__u8)mode;
   if (ioctl(self->fd, SPI_IOC_WR_MODE, &self->mode) < 0)
   {
-    SPI_DBG("error in spi_init(): can't set bus mode");
+    SPI_DBG("error in spidev_init(): can't set bus mode");
     return SPI_ERR_SET_MODE;
   }
 
   // get mode
   if (ioctl(self->fd, SPI_IOC_RD_MODE, &self->mode) < 0)
   {
-    SPI_DBG("error in spi_init(): can't get bus mode");
+    SPI_DBG("error in spidev_init(): can't get bus mode");
     return SPI_ERR_GET_MODE;
   }
 
@@ -116,21 +116,21 @@ int spi_set_mode(spi_t *self, int mode)
   return SPI_ERR_NONE;
 }
 
-int spi_set_speed(spi_t *self, int speed)
+int spidev_set_speed(spi_t *self, int speed)
 {
 
   // set max speed [Hz]
   self->speed = (__u32)speed;
   if (ioctl(self->fd, SPI_IOC_WR_MAX_SPEED_HZ, &self->speed) < 0)
   {
-    SPI_DBG("error in spi_init(): can't set max speed [Hz]");
+    SPI_DBG("error in spidev_init(): can't set max speed [Hz]");
     return SPI_ERR_SET_SPEED;
   }
 
   // get max speed [Hz]
   if (ioctl(self->fd, SPI_IOC_RD_MAX_SPEED_HZ, &self->speed) < 0)
   {
-    SPI_DBG("error in spi_init(): can't get max speed [Hz]");
+    SPI_DBG("error in spidev_init(): can't get max speed [Hz]");
     return SPI_ERR_SET_SPEED;
   }
 
@@ -140,13 +140,13 @@ int spi_set_speed(spi_t *self, int speed)
 }
 //----------------------------------------------------------------------------
 // close SPIdev file and free memory
-void spi_free(spi_t *self)
+void spidev_free(spi_t *self)
 {
   close(self->fd);
 }
 //----------------------------------------------------------------------------
 // read data from SPIdev
-int spi_read(spi_t *self, void *rx_buf, int len)
+int spidev_read(spi_t *self, void *rx_buf, int len)
 {
   int retv;
 
@@ -159,7 +159,7 @@ int spi_read(spi_t *self, void *rx_buf, int len)
   retv = ioctl(self->fd, SPI_IOC_MESSAGE(1), xfer);
   if (retv < 0)
   {
-    SPI_DBG("error in spi_read(): ioctl(SPI_IOC_MESSAGE(1)) return %d", retv);
+    SPI_DBG("error in spidev_read(): ioctl(SPI_IOC_MESSAGE(1)) return %d", retv);
     return SPI_ERR_READ;
   }
 
@@ -167,7 +167,7 @@ int spi_read(spi_t *self, void *rx_buf, int len)
 }
 //----------------------------------------------------------------------------
 // write data to SPIdev
-int spi_write(spi_t *self, const void *tx_buf, int len)
+int spidev_write(spi_t *self, const void *tx_buf, int len)
 {
   int retv;
 
@@ -180,7 +180,7 @@ int spi_write(spi_t *self, const void *tx_buf, int len)
   retv = ioctl(self->fd, SPI_IOC_MESSAGE(1), xfer);
   if (retv < 0)
   {
-    SPI_DBG("error in spi_write(): ioctl(SPI_IOC_MESSAGE(1)) return %d", retv);
+    SPI_DBG("error in spidev_write(): ioctl(SPI_IOC_MESSAGE(1)) return %d", retv);
     return SPI_ERR_WRITE;
   }
 
@@ -188,7 +188,7 @@ int spi_write(spi_t *self, const void *tx_buf, int len)
 }
 //----------------------------------------------------------------------------
 // read and write `len` bytes from/to SPIdev
-int spi_exchange(spi_t *self, void *rx_buf, const void *tx_buf, int len)
+int spidev_exchange(spi_t *self, void *rx_buf, const void *tx_buf, int len)
 {
   int retv;
 
@@ -201,7 +201,7 @@ int spi_exchange(spi_t *self, void *rx_buf, const void *tx_buf, int len)
   retv = ioctl(self->fd, SPI_IOC_MESSAGE(1), xfer);
   if (retv < 0)
   {
-    SPI_DBG("error in spi_exchange(): ioctl(SPI_IOC_MESSAGE(1)) return %d", retv);
+    SPI_DBG("error in spidev_exchange(): ioctl(SPI_IOC_MESSAGE(1)) return %d", retv);
     return SPI_ERR_EXCHANGE;
   }
 
@@ -209,7 +209,7 @@ int spi_exchange(spi_t *self, void *rx_buf, const void *tx_buf, int len)
 }
 //----------------------------------------------------------------------------
 // read data from SPIdev from specific register address
-int spi_read_reg8(spi_t *self, uint8_t reg_addr, void *rx_buf, int len)
+int spidev_read_reg8(spi_t *self, uint8_t reg_addr, void *rx_buf, int len)
 {
   int retv;
 
@@ -228,7 +228,7 @@ int spi_read_reg8(spi_t *self, uint8_t reg_addr, void *rx_buf, int len)
   retv = ioctl(self->fd, SPI_IOC_MESSAGE(2), xfer);
   if (retv < 0)
   {
-    SPI_DBG("error in spi_read_reg8(): ioctl(SPI_IOC_MESSAGE(2)) return %d", retv);
+    SPI_DBG("error in spidev_read_reg8(): ioctl(SPI_IOC_MESSAGE(2)) return %d", retv);
     return SPI_ERR_READ;
   }
 
@@ -236,7 +236,7 @@ int spi_read_reg8(spi_t *self, uint8_t reg_addr, void *rx_buf, int len)
 }
 //----------------------------------------------------------------------------
 // write data to SPIdev to specific register address
-int spi_write_reg8(spi_t *self, uint8_t reg_addr, const void *tx_buf, int len)
+int spidev_write_reg8(spi_t *self, uint8_t reg_addr, const void *tx_buf, int len)
 {
   int retv;
 
@@ -255,7 +255,7 @@ int spi_write_reg8(spi_t *self, uint8_t reg_addr, const void *tx_buf, int len)
   retv = ioctl(self->fd, SPI_IOC_MESSAGE(2), xfer);
   if (retv < 0)
   {
-    SPI_DBG("error in spi_write_reg8(): ioctl(SPI_IOC_MESSAGE(2)) return %d", retv);
+    SPI_DBG("error in spidev_write_reg8(): ioctl(SPI_IOC_MESSAGE(2)) return %d", retv);
     return SPI_ERR_WRITE;
   }
 

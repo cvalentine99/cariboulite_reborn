@@ -66,7 +66,7 @@ void smi_utils_dump_hex(const void* data, size_t size)
 
 	for (i = 0; i < size; ++i)
     {
-		printf("%02X ", ((unsigned char*)data)[i]);
+		fprintf(stderr, "%02X ", ((unsigned char*)data)[i]);
 		if (((unsigned char*)data)[i] >= ' ' && ((unsigned char*)data)[i] <= '~')
         {
 			ascii[i % 16] = ((unsigned char*)data)[i];
@@ -77,23 +77,23 @@ void smi_utils_dump_hex(const void* data, size_t size)
 		}
 		if ((i+1) % 8 == 0 || i+1 == size)
         {
-			printf(" ");
+			fprintf(stderr, " ");
 			if ((i+1) % 16 == 0)
             {
-				printf("|  %s \n", ascii);
+				fprintf(stderr, "|  %s \n", ascii);
 			}
             else if (i+1 == size)
             {
 				ascii[(i+1) % 16] = '\0';
 				if ((i+1) % 16 <= 8)
                 {
-					printf(" ");
+					fprintf(stderr, " ");
 				}
 				for (j = (i+1) % 16; j < 16; ++j)
                 {
-					printf("   ");
+					fprintf(stderr, "   ");
 				}
-				printf("|  %s \n", ascii);
+				fprintf(stderr, "|  %s \n", ascii);
 			}
 		}
 	}
@@ -106,14 +106,14 @@ void smi_utils_dump_hex_simple(const void* data, size_t size, size_t delim)
     for (unsigned int i = 0; i < size; ++i)
     {
         temp ++;
-        printf("%02X ", ((unsigned char*)data)[i]);
+        fprintf(stderr, "%02X ", ((unsigned char*)data)[i]);
         if (delim > 0 && temp > delim)
         {
             temp = 0;
-            printf("\n");
+            fprintf(stderr, "\n");
         }
     }
-    printf("\n");
+    fprintf(stderr, "\n");
 }
 
 //=========================================================================
@@ -123,7 +123,7 @@ void smi_utils_dump_bin(const uint8_t* data, size_t size)
 
 	for (size_t i = 0; i < size; i++)
 	{
-		if (i % 8 == 0) printf("\n");
+		if (i % 8 == 0) fprintf(stderr, "\n");
 		int k = 0;
 		uint8_t b = data[i];
 		for (k = 0; k < 8; k++)
@@ -132,9 +132,9 @@ void smi_utils_dump_bin(const uint8_t* data, size_t size)
 			b <<= 1;
 		}
 		str[k] = ' ';
-		printf("%s", str);
+		fprintf(stderr, "%s", str);
 	}
-	printf("\n");
+	fprintf(stderr, "\n");
 }
 
 //=========================================================================
@@ -148,7 +148,7 @@ void smi_utils_print_bin(uint32_t v)
 		str[i++] = (v&0x80000000)==0?'0':'1';
 		v <<= 1;
 	}
-	printf("%s\n", str);
+	fprintf(stderr, "%s\n", str);
 }
 
 //=========================================================================

@@ -50,35 +50,35 @@ extern "C"
 // * spi_mode may have next mask: SPI_LOOP | SPI_CPHA | SPI_CPOL |
 //   SPI_LSB_FIRST | SPI_CS_HIGH SPI_3WIRE | SPI_NO_CS | SPI_READY
 //   or 0 by zefault
-int spi_init(spi_t *self,
+int spidev_init(spi_t *self,
              const char *device, // filename like "/dev/spidev0.0"
              int mode,           // SPI_* (look "linux/spi/spidev.h")
              int bits,           // bits per word (usually 8)
              int speed);         // max speed [Hz]
 //----------------------------------------------------------------------------
 // sets mode on existing spi
-int spi_set_mode(spi_t* self, int mode);
+int spidev_set_mode(spi_t* self, int mode);
 //----------------------------------------------------------------------------
 // sets speed on existing spi
-int spi_set_speed(spi_t* self, int speed);
+int spidev_set_speed(spi_t* self, int speed);
 //----------------------------------------------------------------------------
 // close SPIdev file and free memory
-void spi_free(spi_t *self);
+void spidev_free(spi_t *self);
 //----------------------------------------------------------------------------
 // read data from SPIdev
-int spi_read(spi_t *self, void* rx_buf, int len);
+int spidev_read(spi_t *self, void* rx_buf, int len);
 //----------------------------------------------------------------------------
 // write data to SPIdev
-int spi_write(spi_t *self, const void* tx_buf, int len);
+int spidev_write(spi_t *self, const void* tx_buf, int len);
 //----------------------------------------------------------------------------
 // read and write `len` bytes from/to SPIdev
-int spi_exchange(spi_t *self, void* rx_buf, const void* tx_buf, int len);
+int spidev_exchange(spi_t *self, void* rx_buf, const void* tx_buf, int len);
 //----------------------------------------------------------------------------
 // read data from SPIdev from specific register address
-int spi_read_reg8(spi_t *self, uint8_t reg_addr, void* rx_buf, int len);
+int spidev_read_reg8(spi_t *self, uint8_t reg_addr, void* rx_buf, int len);
 //----------------------------------------------------------------------------
 // write data to SPIdev to specific register address
-int spi_write_reg8(spi_t *self, uint8_t reg_addr, const void* tx_buf, int len);
+int spidev_write_reg8(spi_t *self, uint8_t reg_addr, const void* tx_buf, int len);
 //----------------------------------------------------------------------------
 // get error code destriprion
 char* spi_get_code_desc(int err_code);

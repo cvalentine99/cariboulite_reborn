@@ -388,17 +388,22 @@ int hat_fill_in(hat_st *hat)
 
 	// read 128 random bits from /dev/urandom
 	int random_file = open("/dev/urandom", O_RDONLY);
-    void* temp_serial_loc = (void*)&vinf->serial_1;
-	ssize_t result = read(random_file, temp_serial_loc, 16);
+	uint32_t random_serial[4] = {0};
+	ssize_t result = read(random_file, random_serial, sizeof(random_serial));
 	close(random_file);
 
-	if (result <= 0)
+	if (result != (ssize_t)sizeof(random_serial))
 	{
 		fprintf(stderr, "Unable to read from /dev/urandom to set up UUID");
 		return -1;
 	}
 	else
 	{
+		vinf->serial_1 = random_serial[0];
+		vinf->serial_2 = random_serial[1];
+		vinf->serial_3 = random_serial[2];
+		vinf->serial_4 = random_serial[3];
+
 		//put in the version
 		vinf->serial_3 = (vinf->serial_3 & 0xffff0fff) | 0x00004000;
 

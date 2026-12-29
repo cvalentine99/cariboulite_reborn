@@ -291,7 +291,7 @@ int caribou_prog_configure_from_buffer(	caribou_prog_st *dev,
 
 		// progress
 		progress = (ct * 100) / buffer_size;
-		printf("[%2d%%]\r", progress); fflush(stdout);
+		fprintf(stderr, "[%2d%%]\r", progress);
 	}
 	io_utils_write_gpio_with_wait(dev->cs_pin, 1, 200);
 	ZF_LOGD("bitstream sent %d bytes", ct);
@@ -381,7 +381,7 @@ int caribou_prog_configure(caribou_prog_st *dev, char *bitfilename)
 
 		// progress
 		progress = (ct * 100) / file_length;
-		printf("[%2d%%]\r", progress); fflush(stdout);
+		fprintf(stderr, "[%2d%%]\r", progress);
 	}
 	io_utils_write_gpio_with_wait(dev->cs_pin, 1, 200);
 	

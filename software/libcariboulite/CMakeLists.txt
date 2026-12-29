@@ -54,6 +54,8 @@ target_link_libraries(cariboulite_shared PRIVATE ${TARGET_LINK_LIBS})
 set_target_properties(cariboulite_shared PROPERTIES PUBLIC_HEADER "src/cariboulite.h;src/cariboulite_radio.h;src/CaribouLite.hpp")
 set_property(TARGET cariboulite_shared PROPERTY POSITION_INDEPENDENT_CODE 1)
 set_target_properties(cariboulite_shared PROPERTIES OUTPUT_NAME cariboulite)
+# Other libraries in the same program may use the same function names
+target_link_options(cariboulite_shared PRIVATE -Wl,-Bsymbolic-functions)
 
 
 
@@ -120,29 +122,28 @@ SOAPY_SDR_MODULE_UTIL(
     DESTINATION "${SOAPY_DEST}"
     PREFIX ""
 )
+# SoapySDR loads the drivers of all radios into one program. Keep our functions
+# out of sight, some have the same names there (spi_init in libbladeRF).
+target_link_options(SoapyCariboulite PRIVATE -Wl,-Bsymbolic-functions -Wl,--exclude-libs,ALL)
 endif (SoapySDR_FOUND)
 
 # ----------------------------------
 # TESTS - source files for the tests
 # ----------------------------------
 set(SOURCES_CARIBOU_PROGRAMMER test/caribou_programmer.c)
-set(SOURCES_FPGA_COMM test/fpga_comm_test.c)
 set(SOURCES_TEST_MAIN src/cariboulite_test_app.c src/app_menu.c)
 set(SOURCES_MAIN src/cariboulite_util.c)
 set(SOURCES_PROD src/cariboulite_production.c)
 
 add_executable(caribou_programmer ${SOURCES_CARIBOU_PROGRAMMER})
-add_executable(fpgacomm ${SOURCES_FPGA_COMM})
 add_executable(cariboulite_test_app ${SOURCES_TEST_MAIN})
 add_executable(cariboulite_util ${SOURCES_MAIN})
 
 target_link_libraries(caribou_programmer cariboulite)
-target_link_libraries(fpgacomm cariboulite)
 target_link_libraries(cariboulite_test_app cariboulite)
 target_link_libraries(cariboulite_util cariboulite)
 
 set_target_properties( caribou_programmer PROPERTIES RUNTIME_OUTPUT_DIRECTORY test)
-set_target_properties( fpgacomm PROPERTIES RUNTIME_OUTPUT_DIRECTORY test)
 
 # ------------
 # INSTALLATION

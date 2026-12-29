@@ -263,8 +263,8 @@ static void modem_tx_cw(sys_st *sys)
 	while (1)
 	{
 		printf("	Parameters:\n");
-		printf("	[1] Frequency @ Low Channel [%.2f MHz]\n", current_freq_lo);
-		printf("	[2] Frequency @ High Channel [%.2f MHz]\n", current_freq_hi);
+		printf("	[1] Frequency @ Low Channel [%.2f MHz]\n", current_freq_lo / 1e6);
+		printf("	[2] Frequency @ High Channel [%.2f MHz]\n", current_freq_hi / 1e6);
 		printf("	[3] Power out @ Low Channel [%.2f dBm]\n", current_power_lo);
 		printf("	[4] Power out @ High Channel [%.2f dBm]\n", current_power_hi);
 		printf("	[5] On/off CW output @ Low Channel [Currently %s]\n", state_lo?"ON":"OFF");

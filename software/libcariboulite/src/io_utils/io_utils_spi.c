@@ -206,17 +206,22 @@ static int io_utils_spi_read_rffc507x(io_utils_spi_st* dev, io_utils_spi_chip_st
         data |= io_utils_read_gpio(sdata_pin) & 0x1;
 	}
 
-	// set SDATA line as output
-    io_utils_setup_gpio(sdata_pin, io_utils_dir_output, io_utils_pull_down);
-
 	io_utils_write_gpio_with_wait(enx_pin, 1, nop_cnt);
 
 	/*
 	 * The device requires a clock while ENX is high after a serial
 	 * transaction.  This is not clearly documented.
+	 * After a read it needs a second one: until then it keeps driving SDATA.
+	 * That wire is shared, the next command to the modem would start with a 1
+	 * instead of a 0, which turns a register read into a write.
 	 */
 	io_utils_write_gpio_with_wait(sclk_pin, 1, nop_cnt);
     io_utils_write_gpio_with_wait(sclk_pin, 0, nop_cnt);
+	io_utils_write_gpio_with_wait(sclk_pin, 1, nop_cnt);
+    io_utils_write_gpio_with_wait(sclk_pin, 0, nop_cnt);
+
+	// the device has let go of SDATA, now it can be an output again
+    io_utils_setup_gpio(sdata_pin, io_utils_dir_output, io_utils_pull_down);
 
     //printf("==>The read data is: %06X\n", data);
 
@@ -345,14 +350,16 @@ int io_utils_spi_close(io_utils_spi_st* dev)
     // first make sure nobody is using the resource - try to lock it with a timeout value
     // So we try to lock it for 1 second which should be more than enough for spi transaction
     // to finish. otherwise we trreminate it.
-    struct timespec timeout = {.tv_sec = 1, .tv_nsec = 0};
+    struct timespec timeout;
+    clock_gettime(CLOCK_REALTIME, &timeout);    // the timeout is a point in time
+    timeout.tv_sec += 1;
     int ret = pthread_mutex_timedlock(&dev->mtx, &timeout);
-    if (ret == -ETIMEDOUT)
+    if (ret == ETIMEDOUT)
     {
         // timeout locking - some thread is holding spi as a hostage
         ZF_LOGW("timed out trying locking mutex");
     }
-    else if (ret<0)
+    else if (ret != 0)
     {
         ZF_LOGE("mutex locking failed");
         return -1;
@@ -366,7 +373,7 @@ int io_utils_spi_close(io_utils_spi_st* dev)
     {
         if (dev->chips[i].is_hard_spi)
         {
-            spi_free(&dev->chips[i].hard_dev.spidev);
+            spidev_free(&dev->chips[i].hard_dev.spidev);
         }
         dev->chips[i].initialized = 0;
     }
@@ -425,7 +432,7 @@ int io_utils_spi_add_chip(io_utils_spi_st* dev, int cs_pin, int speed, int swap_
         char spi_device_file[32];
         sprintf(spi_device_file, "/dev/spidev%d.%d", hard_dev->spi_dev_id, hard_dev->spi_dev_channel);
         
-        res = spi_init(&dev->chips[new_chip_index].hard_dev.spidev,
+        res = spidev_init(&dev->chips[new_chip_index].hard_dev.spidev,
              spi_device_file,       // filename like "/dev/spidev0.0"
              mode,                  // SPI_* (look "linux/spi/spidev.h")
              0,                     // bits per word (usually 8)
@@ -506,7 +513,7 @@ int io_utils_spi_remove_chip(io_utils_spi_st* dev, int chip_handle)
     if (dev->chips[chip_handle].chip_type == io_utils_spi_chip_type_fpga_comm ||
         dev->chips[chip_handle].chip_type == io_utils_spi_chip_type_modem)
     {
-        spi_free(&dev->chips[chip_handle].hard_dev.spidev);
+        spidev_free(&dev->chips[chip_handle].hard_dev.spidev);
     }
     dev->chips[chip_handle].initialized = 0;
     // The next chip may get this slot. Forget it, so that the pins are set up again
@@ -578,7 +585,7 @@ int io_utils_spi_transmit(io_utils_spi_st* dev, int chip_handle,
             //printf("SPI XFER chiptype = %d\n", dev->current_chip->chip_type);
             
             // a regular spi communication
-            ret = spi_exchange(&dev->current_chip->hard_dev.spidev, (char*)rx_buf, (char*)tx_buf, length);
+            ret = spidev_exchange(&dev->current_chip->hard_dev.spidev, (char*)rx_buf, (char*)tx_buf, length);
             if (ret < 0)
             {
                 ZF_LOGE("spi transfer failed (%d)", ret);

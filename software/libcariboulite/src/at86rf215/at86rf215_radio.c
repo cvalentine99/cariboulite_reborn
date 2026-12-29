@@ -265,8 +265,9 @@ double at86rf215_radio_get_frequency( /*IN*/ at86rf215_radio_channel_mode_en mod
         return f_offset + (*center_freq_25khz_res)*25e3;
     }
 
-    int nchannel = (int)((wanted_frequency_hz - _fine_freq_starts[mode]) * ((float)(1<<16)) / _fine_freq_pll_src[mode]);
-    float actual_freq = (nchannel*_fine_freq_pll_src[mode]) / ((float)(1<<16)) + _fine_freq_starts[mode];
+    int nchannel = (int)((wanted_frequency_hz - _fine_freq_starts[mode]) * 65536.0 / _fine_freq_pll_src[mode]);
+    // a float would round this to 256 Hz steps at 2.4 GHz
+    double actual_freq = (nchannel*(double)_fine_freq_pll_src[mode]) / 65536.0 + _fine_freq_starts[mode];
 
     *center_freq_25khz_res = (nchannel >> 8) & 0xFFFF;
     *channel_number = (nchannel >> 0) & 0xFF;
@@ -398,9 +399,9 @@ void at86rf215_radio_get_agc(at86rf215_st* dev, at86rf215_rf_channel_en ch,
 
     at86rf215_read_buffer(dev, reg_address_agc, buf, 2);
 
-    agc_ctrl->agc_measure_source_not_filtered = (buf[0] >> 6);
-    agc_ctrl->avg = (buf[0] >> 4) & 0x1;
-    agc_ctrl->reset_cmd = (buf[0] >> 3)  & 0x3;
+    agc_ctrl->agc_measure_source_not_filtered = (buf[0] >> 6) & 0x1;
+    agc_ctrl->avg = (buf[0] >> 4) & 0x3;
+    agc_ctrl->reset_cmd = (buf[0] >> 3)  & 0x1;
     agc_ctrl->freeze_status = (buf[0] >> 2)  & 0x1;
     agc_ctrl->freeze_cmd = (buf[0] >> 1) & 0x1;
     agc_ctrl->enable_cmd = (buf[0] >> 0) & 0x1;

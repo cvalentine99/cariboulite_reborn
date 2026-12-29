@@ -502,7 +502,7 @@ double at86rf215_check_freq (at86rf215_st* dev, at86rf215_rf_channel_en ch, uint
 }
 
 //===================================================================
-int64_t at86rf215_setup_channel ( at86rf215_st* dev, at86rf215_rf_channel_en ch, uint64_t freq_hz )
+double at86rf215_setup_channel ( at86rf215_st* dev, at86rf215_rf_channel_en ch, uint64_t freq_hz )
 {
     if (dev->initialized == 0)
     {
@@ -522,7 +522,7 @@ int64_t at86rf215_setup_channel ( at86rf215_st* dev, at86rf215_rf_channel_en ch,
     int channel_number = 0;
     double actual_freq = at86rf215_radio_get_frequency(mode, 1, freq_hz, &center_freq_25khz_res, &channel_number);
     at86rf215_radio_setup_channel(dev, ch, 1, center_freq_25khz_res, channel_number, mode);
-    return (int64_t)actual_freq;
+    return actual_freq;
 }
 
 //===================================================================

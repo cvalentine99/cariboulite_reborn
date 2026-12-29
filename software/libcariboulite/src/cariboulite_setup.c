@@ -602,7 +602,14 @@ int cariboulite_self_test(sys_st* sys, cariboulite_self_test_result_st* res)
     
     uint8_t modem_pn = 0;
 	modem_pn = at86rf215_print_version(&sys->modem);
-    if (modem_pn != 0x34 && modem_pn != 0x35)
+    if (modem_pn == 0x00 || modem_pn == 0xFF)
+    {
+        ZF_LOGE("The modem doesn't answer (read 0x%02x). Switch the power off and check that the board sits "
+                "right on the header, and that /boot/firmware/config.txt has dtoverlay=spi1-3cs", modem_pn);
+        res->modem_fail = 1;
+        error_occured = 1;
+    }
+    else if (modem_pn != 0x34 && modem_pn != 0x35)
     {
         ZF_LOGE("The assembled modem is not AT86RF215 / IQ variant (product number: 0x%02x)", modem_pn);
         res->modem_fail = 1;
@@ -725,7 +732,7 @@ int cariboulite_init_driver_minimal(sys_st *sys, hat_board_info_st *info, bool p
 	if (detected == 0)
 	{
         ZF_LOGE("No CaribouLite HAT found. Check that it is seated properly, with the power unplugged, then boot again.");
-        ZF_LOGE("If it stays missing, its EEPROM may be blank.");
+        ZF_LOGE("If it stays missing, its EEPROM may be blank. See docs/flashing/README.md.");
         return -cariboulite_board_detection_failed;
 	}
 	sys->sys_type = (system_type_en)sys->board_info.numeric_product_id;

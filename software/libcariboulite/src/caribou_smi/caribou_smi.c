@@ -67,7 +67,7 @@ static void caribou_smi_print_smi_settings(caribou_smi_st* dev, struct smi_setti
     printf("    dma enable: %c, passthru enable: %c\n", settings->dma_enable ? 'Y':'N', settings->dma_passthrough_enable ? 'Y':'N');
     printf("    dma threshold read: %d, write: %d\n", settings->dma_read_thresh, settings->dma_write_thresh);
     printf("    dma panic threshold read: %d, write: %d\n", settings->dma_panic_read_thresh, settings->dma_panic_write_thresh);
-    printf("    native kernel chunk size: %d bytes\n", dev->native_batch_len);
+    printf("    native kernel chunk size: %zu bytes\n", dev->native_batch_len);
 }
 
 //=========================================================================
@@ -432,6 +432,7 @@ again:
         return 0;
     }
 
+    if (fds.revents & (POLLERR | POLLHUP | POLLNVAL)) return -1;
     return fds.revents & POLLIN || fds.revents & POLLOUT;
 }
 
@@ -645,6 +646,8 @@ void caribou_smi_invert_iq(caribou_smi_st* dev, bool invert)
 //=========================================================================
 static int caribou_smi_calc_read_timeout(uint32_t sample_rate, size_t len)
 {
+    // the driver hands over 128 KiB at a time, a shorter read has to wait for that too
+    if (len < 128 * 1024) len = 128 * 1024;
     uint32_t to_millisec = (2 * len * 1000) / sample_rate;
     if (to_millisec < 1) to_millisec = 1;
     return to_millisec * 2;
