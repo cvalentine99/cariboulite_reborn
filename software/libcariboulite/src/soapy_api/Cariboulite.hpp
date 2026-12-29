@@ -155,7 +155,9 @@ public:
         std::atomic<SoapySDR::Stream*> active_stream;
 
         // Static load time initializations
-        static SoapyCaribouliteSession sess;
+        // Takes the radio when the first device is opened, lets go when the last one is closed.
+        // Not before: every SoapySDR program loads this module, also those for other radios
+        SoapyCaribouliteSession sess;
 
 private:
         int stopActiveStream(void);

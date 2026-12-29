@@ -2,21 +2,11 @@
 #include "Cariboulite.hpp"
 #include "cariboulite_config_default.h"
 
-SoapyCaribouliteSession Cariboulite::sess;
-
 /*******************************************************************
  * Constructor / Destructor
  ******************************************************************/
 Cariboulite::Cariboulite(const SoapySDR::Kwargs &args)
 {
-	// the device search fills these in, so without them it found no matching board
-	if (args.count("device_id") == 0 || args.count("label") == 0 || args.count("channel") == 0)
-	{
-		throw std::runtime_error( "No matching CaribouLite found. Check that the HAT is seated and that "
-								  "'SoapySDRUtil --find' lists it, and check any serial, label, device_id "
-								  "or channel you asked for" );
-	}
-
 	if (sess.initResult == cariboulite_board_busy)
 	{
 		throw std::runtime_error( "CaribouLite is in use by another program. Close that program and try again" );
@@ -58,7 +48,7 @@ Cariboulite::Cariboulite(const SoapySDR::Kwargs &args)
 //========================================================
 Cariboulite::~Cariboulite()
 {
-    // the driver lives on until the program ends, so don't leave the radio running
+    // another device may keep the driver open, so don't leave the radio running
     stopActiveStream();
     delete rx_stream;
     delete tx_stream;
@@ -349,25 +339,6 @@ std::vector<double> Cariboulite::listSampleRates( const int direction, const siz
 }
 
 //========================================================
-static cariboulite_radio_rx_bw_en convertRxBandwidth(double bw_numeric)
-{
-    if (std::fabs(bw_numeric - 160000.0) < 1) return cariboulite_radio_rx_bw_160KHz;
-    if (std::fabs(bw_numeric - 200000.0) < 1) return cariboulite_radio_rx_bw_200KHz;
-    if (std::fabs(bw_numeric - 250000.0) < 1) return cariboulite_radio_rx_bw_250KHz;
-    if (std::fabs(bw_numeric - 320000.0) < 1) return cariboulite_radio_rx_bw_320KHz;
-    if (std::fabs(bw_numeric - 400000.0) < 1) return cariboulite_radio_rx_bw_400KHz;
-    if (std::fabs(bw_numeric - 500000.0) < 1) return cariboulite_radio_rx_bw_500KHz;
-    if (std::fabs(bw_numeric - 630000.0) < 1) return cariboulite_radio_rx_bw_630KHz;
-    if (std::fabs(bw_numeric - 800000.0) < 1) return cariboulite_radio_rx_bw_800KHz;
-    if (std::fabs(bw_numeric - 1000000.0) < 1) return cariboulite_radio_rx_bw_1000KHz;
-    if (std::fabs(bw_numeric - 1250000.0) < 1) return cariboulite_radio_rx_bw_1250KHz;
-    if (std::fabs(bw_numeric - 1600000.0) < 1) return cariboulite_radio_rx_bw_1600KHz;
-    if (std::fabs(bw_numeric - 2000000.0) < 1) return cariboulite_radio_rx_bw_2000KHz;
-   
-    return cariboulite_radio_rx_bw_2000KHz;
-}
-
-//========================================================
 static double convertRxBandwidth(cariboulite_radio_rx_bw_en bw_en)
 {
     if (cariboulite_radio_rx_bw_160KHz == bw_en) return 160000.0;
@@ -446,7 +417,8 @@ void Cariboulite::setBandwidth( const int direction, const size_t channel, const
 		}
 		else rx_stream->setDigitalFilter(SoapySDR::Stream::DigitalFilter_None);
 
-		cariboulite_radio_set_rx_bandwidth(radio, convertRxBandwidth(modem_bw));
+		// the filter closest to what was asked for
+		cariboulite_radio_set_rx_bandwidth_flt(radio, modem_bw);
     }
     else if (direction == SOAPY_SDR_TX)
     {
@@ -545,8 +517,9 @@ void Cariboulite::setFrequency( const int direction, const size_t channel, const
             snprintf(range, sizeof(range), " %.1f-%.1f MHz", r.minimum() / 1e6, r.maximum() / 1e6);
             ranges += range;
         }
-        SoapySDR_logf(SOAPY_SDR_ERROR, "setFrequency: tuning to %.6f MHz FAILED, no samples until a tune succeeds. This channel covers:%s",
-                                frequency / 1e6, ranges.c_str());
+        SoapySDR_logf(SOAPY_SDR_ERROR, "setFrequency: tuning to %.6f MHz FAILED, no samples until a tune succeeds. This channel covers:%s%s",
+                                frequency / 1e6, ranges.c_str(),
+                                radio->type == cariboulite_channel_s1g ? ". For other frequencies open the radio with channel=HiF" : "");
     }
 }
 
@@ -606,7 +579,7 @@ SoapySDR::RangeList Cariboulite::getFrequencyRange( const int direction, const s
         {
             return (SoapySDR::RangeList( 1, SoapySDR::Range( CARIBOULITE_2G4_MIN, CARIBOULITE_2G4_MAX ) ) );
         }
-        return (SoapySDR::RangeList( 1, SoapySDR::Range( 1e6, 6000e6 ) ) );
+        return (SoapySDR::RangeList( 1, SoapySDR::Range( 30e6, 6000e6 ) ) );
     }
     throw std::runtime_error( "getFrequencyRange - unknown channel" );
 }

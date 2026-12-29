@@ -16,6 +16,8 @@
 
 #include <stdio.h>
 #include <signal.h>
+#include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -24,7 +26,6 @@
 
 static struct sigaction act;
 static int signal_shown = 0;
-CARIBOULITE_CONFIG_STATIC_DEFAULT(cariboulite_sys);
 
 // Program state structure
 typedef struct
@@ -37,11 +38,10 @@ typedef struct
     float ppm_error;
     size_t samples_to_read;
     int force_fpga_prog;
-    int write_metadata;
     
     // State
     int sample_infinite;
-    int program_running;
+    volatile sig_atomic_t program_running;
     int sys_type;
     size_t native_read_len;
     cariboulite_sample_complex_int16* buffer;
@@ -65,8 +65,6 @@ static void sighandler(void* context,
                        int signal_number,
                        siginfo_t *si)
 {
-    struct sys_st_t *s = (struct sys_st_t *)context;
-    
     if (signal_shown != signal_number)
     {
         ZF_LOGI("Received signal %d", signal_number);
@@ -76,12 +74,15 @@ static void sighandler(void* context,
     switch (signal_number)
     {
         case SIGINT:
-        case SIGTERM:
+        case SIGHUP:
+        case SIGTERM: stop_program(); break;
+        // going on after a crash would only crash again
         case SIGABRT:
         case SIGILL:
         case SIGSEGV:
-        case SIGFPE: stop_program(); break;
-        default: return; break;
+        case SIGBUS:
+        case SIGFPE: signal(signal_number, SIG_DFL); raise(signal_number); break;
+        default: break;
     }
 }
 
@@ -91,16 +92,15 @@ static void init_program_state(void)
     state.filename = NULL;
     state.rx_channel = 0;       // low freq channel
     state.frequency = 915e6;
-    state.gain = 0;
+    state.gain = -1;            // AGC
     state.ppm_error = 0;
-    state.samples_to_read = 1024*1024/8;
+    state.samples_to_read = 0;  // infinite
     state.force_fpga_prog = 0;
-    state.write_metadata = 0;
     
     // state
     state.sample_infinite = 1;
     state.program_running = 1;
-    state.sys_type = system_type_cariboulite_ism;
+    state.sys_type = cariboulite_unknown;
     state.native_read_len = 1024 * 1024 / 8;
     state.buffer = NULL;
     state.metadata = NULL;
@@ -112,15 +112,14 @@ static void init_program_state(void)
 static void usage(void)
 {
 	fprintf(stderr,
-		"CaribouLite I/Q recorder\n\n"
+		"CaribouLite I/Q recorder\n"
+		"Writes 4 million samples per second, 16 bit I and 16 bit Q each (16 MB per second)\n\n"
 		"Usage:\t-c the RX channel to use (0: low, 1: high)\n"
         "\t-f frequency [Hz]\n"
 		"\t[-g gain (default: -1 for agc)]\n"
 		"\t[-p ppm_error (default: 0)]\n"
 		"\t[-n number of samples to read (default: 0, infinite)]\n"
-		"\t[-S force sync output (default: async)]\n"
-        "\t[-F force fpga reprogramming (default: '0')]\n"
-        "\t[-M write metadata (default: '0')]\n"
+        "\t[-F force fpga reprogramming]\n"
 		"\tfilename ('-' dumps samples to stdout)\n\n"
         "Example (CS16 files readable by 'inspectrum' analyzer):\n"
         "\t1. Sample S1G channel at 905MHz into filename capture.cs16\n"
@@ -135,7 +134,7 @@ static void usage(void)
 //=======================================================================
 static int check_inputs(void)
 {
-    state.sys_type = cariboulite_sys.board_info.numeric_product_id;
+    state.sys_type = cariboulite_get_version();
     
     if (state.rx_channel != 0 && state.rx_channel != 1) 
     {
@@ -147,23 +146,23 @@ static int check_inputs(void)
         (state.frequency < CARIBOULITE_S1G_MIN1 || state.frequency > CARIBOULITE_S1G_MAX2 ||
          (state.frequency > CARIBOULITE_S1G_MAX1 && state.frequency < CARIBOULITE_S1G_MIN2)) )
     {
-        ZF_LOGE("S1G radio frequency (%.2f) is out of the [%.0f .. %.0f, %.0f .. %.0f] MHz range", state.frequency,
+        ZF_LOGE("S1G radio frequency (%.0f Hz) is out of the [%.0f .. %.0f, %.0f .. %.0f] MHz range", state.frequency,
             CARIBOULITE_S1G_MIN1/1e6, CARIBOULITE_S1G_MAX1/1e6, CARIBOULITE_S1G_MIN2/1e6, CARIBOULITE_S1G_MAX2/1e6);
         return -1;
     }
     
-    if (state.rx_channel == 1 && state.sys_type == system_type_cariboulite_full &&
-        (state.frequency < CARIBOULITE_6G_MIN && state.frequency > CARIBOULITE_6G_MAX))
+    if (state.rx_channel == 1 && state.sys_type == cariboulite_full &&
+        (state.frequency < CARIBOULITE_6G_MIN || state.frequency > CARIBOULITE_6G_MAX))
     {
-        ZF_LOGE("HiF (full) radio frequency (%.2f) is out of the [%.0f .. %.0f] MHz range", state.frequency,
+        ZF_LOGE("HiF (full) radio frequency (%.0f Hz) is out of the [%.0f .. %.0f] MHz range", state.frequency,
             CARIBOULITE_6G_MIN/1e6, CARIBOULITE_6G_MAX/1e6);
         return -1;
     }
     
-    if (state.rx_channel == 1 && state.sys_type == system_type_cariboulite_ism &&
-        (state.frequency < CARIBOULITE_2G4_MIN && state.frequency > CARIBOULITE_2G4_MAX))
+    if (state.rx_channel == 1 && state.sys_type == cariboulite_ism &&
+        (state.frequency < CARIBOULITE_2G4_MIN || state.frequency > CARIBOULITE_2G4_MAX))
     {
-        ZF_LOGE("HiF (ISM) radio frequency (%.2f) is out of the [%.0f .. %.0f] MHz range", state.frequency,
+        ZF_LOGE("HiF (ISM) radio frequency (%.0f Hz) is out of the [%.0f .. %.0f] MHz range", state.frequency,
             CARIBOULITE_2G4_MIN/1e6, CARIBOULITE_2G4_MAX/1e6);
         return -1;
     }
@@ -182,45 +181,41 @@ static int check_inputs(void)
 int analyze_arguments(int argc, char *argv[])
 {
     int opt;
-    while ((opt = getopt(argc, argv, "c:f:g:n:S:F")) != -1) {
+    while ((opt = getopt(argc, argv, "c:f:g:p:n:F")) != -1) {
 		switch (opt) {
 		case 'c':
 			state.rx_channel = (int)atoi(optarg);
-            printf("DBG: RX Channel = %d\n", state.rx_channel);
+            fprintf(stderr, "RX Channel = %d\n", state.rx_channel);
 			break;
 		case 'f':
 			state.frequency = atof(optarg);
-            printf("DBG: Frequency = %.1f Hz\n", state.frequency);
+            fprintf(stderr, "Frequency = %.1f Hz\n", state.frequency);
 			break;
 		case 'g':
 			state.gain = (int)(atof(optarg));
             if (state.gain == -1)
             {
-                printf("DBG: Rx Gain = AGC\n");
+                fprintf(stderr, "Rx Gain = AGC\n");
             }
             else 
             {
-                printf("DBG: Rx Gain = %.1f dB\n", state.gain);
+                fprintf(stderr, "Rx Gain = %.1f dB\n", state.gain);
             }
 			break;
 		case 'p':
 			state.ppm_error = atof(optarg);
-            printf("DBG: PPM Error = %.2f\n", state.ppm_error);
+            fprintf(stderr, "PPM Error = %.2f\n", state.ppm_error);
 			break;
 		case 'n':
-			state.samples_to_read = atoi(optarg);
+			state.samples_to_read = atoll(optarg) > 0 ? (size_t)atoll(optarg) : 0;
             state.sample_infinite = state.samples_to_read > 0 ? 0 : 1;
             
-            if (state.sample_infinite) printf("DBG: Infinite Read\n");
-            else printf("DBG: Number of samples: %lu\n", state.samples_to_read);
+            if (state.sample_infinite) fprintf(stderr, "Infinite Read\n");
+            else fprintf(stderr, "Number of samples: %zu\n", state.samples_to_read);
 			break;
         case 'F':
 			state.force_fpga_prog = 1;
-            printf("DBG: Force FPGA programming = %d\n", state.force_fpga_prog);
-			break;
-        case 'M':
-			state.write_metadata = 1;
-            printf("DBG: Write metadata = %d\n", state.write_metadata);
+            fprintf(stderr, "Force FPGA programming = %d\n", state.force_fpga_prog);
 			break;
 		default:
 			usage();
@@ -274,7 +269,8 @@ int main(int argc, char *argv[])
     }
 
     // setup the signal handler
-    cariboulite_register_signal_handler ( sighandler, &cariboulite_sys);
+    cariboulite_register_signal_handler ( sighandler, NULL);
+    signal(SIGPIPE, SIG_IGN);   // the program reading our output may end first
 
     // check the input arguments (done after init to identify system type)
     if (check_inputs() != 0)
@@ -304,22 +300,21 @@ int main(int argc, char *argv[])
         return -1;
     }
     
-    // Align the length (only if it is >0)
-    if (!state.sample_infinite)
-    {
-        state.samples_to_read = ((state.samples_to_read % state.native_read_len) == 0) ? 
-                                 (state.samples_to_read) : 
-                                 (state.samples_to_read / state.native_read_len + 1) * state.native_read_len;
-    }
-    
     // Init the radio
     //-------------------------------------    
     // Set radio parameters
-    cariboulite_radio_set_frequency(state.radio, true, &state.frequency);
-    cariboulite_radio_set_rx_gain_control(state.radio, state.gain == -1.0, state.gain);
+    // a crystal that is 1 ppm fast tunes 1 ppm too high
+    double tune_frequency = state.frequency / (1.0 + state.ppm_error * 1e-6);
+    if (cariboulite_radio_set_frequency(state.radio, true, &tune_frequency) != 0)
+    {
+        ZF_LOGE("Can't tune to %.0f Hz", state.frequency);
+        release_system();
+        return -1;
+    }
+    bool agc = state.gain == -1.0;
+    cariboulite_radio_set_rx_gain_control(state.radio, agc, agc ? 0 : state.gain);
     cariboulite_radio_sync_information(state.radio);
-    cariboulite_radio_activate_channel(state.radio, cariboulite_channel_dir_rx, true);
-    
+
     // Open the file for writing
     if(strcmp(state.filename, "-") == 0) 
     {
@@ -336,33 +331,63 @@ int main(int argc, char *argv[])
         }
 	}
     
-    usleep(100000);
-	while (state.program_running)
-	{
-		int ret = cariboulite_radio_read_samples(state.radio, state.buffer, state.metadata, state.native_read_len);
+    if (cariboulite_radio_activate_channel(state.radio, cariboulite_channel_dir_rx, true) != 0)
+    {
+        ZF_LOGE("Can't start receiving");
+        release_system();
+        return -1;
+    }
+
+    int exit_code = 0;
+    int empty_reads = 0;
+    while (state.program_running)
+    {
+        int ret = cariboulite_radio_read_samples(state.radio, state.buffer, state.metadata, state.native_read_len);
+        if (!state.program_running) break;
         if (ret < 0)
         {
-            ZF_LOGE("Samples read operation failed. Quiting...");
-            continue;
-        }
-        
-        // TODO: how should the metadata be expressed in the file?
-        int wret = fwrite(state.buffer, 1, ret*4, state.file);
-        if (wret != (ret*4))
-        {
-            ZF_LOGE("Writing into file failed, exiting!\n");
+            ZF_LOGE("Reading samples failed (%d), quitting", ret);
+            exit_code = -1;
             break;
         }
-        
-        if (!state.sample_infinite) 
+        if (ret == 0)
         {
-            state.samples_to_read -= ret;
-            if (state.samples_to_read <= 0)
-                break;
+            if (++empty_reads < 10) continue;
+            ZF_LOGE("No samples are coming from the board, quitting");
+            exit_code = -1;
+            break;
+        }
+        empty_reads = 0;
+
+        size_t count = ret;
+        if (!state.sample_infinite && count > state.samples_to_read) count = state.samples_to_read;
+
+        if (fwrite(state.buffer, sizeof(cariboulite_sample_complex_int16), count, state.file) != count)
+        {
+            // a reader that has seen enough is fine, a full disk is not
+            if (errno != EPIPE)
+            {
+                ZF_LOGE("Writing failed (%s), quitting", strerror(errno));
+                exit_code = -1;
+            }
+            break;
+        }
+
+        if (!state.sample_infinite)
+        {
+            state.samples_to_read -= count;
+            if (state.samples_to_read == 0) break;
         }
     }
 
+    // the last samples may still be waiting in memory
+    if (exit_code == 0 && fflush(state.file) != 0 && errno != EPIPE)
+    {
+        ZF_LOGE("Writing failed (%s)", strerror(errno));
+        exit_code = -1;
+    }
+
     // close the driver and release resources
-    cariboulite_close();
-    return 0;
+    release_system();
+    return exit_code;
 }

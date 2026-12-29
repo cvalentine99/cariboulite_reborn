@@ -22,8 +22,7 @@ SoapyCaribouliteSession::SoapyCaribouliteSession(void)
 
 		sys.force_fpga_reprogramming = false;
         cariboulite_set_log_level(cariboulite_log_level_info);
-        // this runs when the plugin is loaded, also for programs that use another
-        // radio, so only note the result: opening the device reports it
+        // opening the device reports the result
         initResult = cariboulite_init_driver(&sys, NULL);
         if (initResult != 0)
         {

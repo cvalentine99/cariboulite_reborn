@@ -70,31 +70,16 @@ SoapySDR::KwargsList findCariboulite(const SoapySDR::Kwargs &args)
 		args.count("device_id") == 0 &&
 		args.count("channel") == 0) return results;
 
-	// filter the return according to the "serial" or "label" or "device_id"
+	// every key that was given has to match
     std::vector<SoapySDR::Kwargs> filteredResults;
-
-	// requested device number (devNum)
-    int req_dev_num = 			args.count("device_id") == 0 	? -1 : atoi(args.at("device_id").c_str());
-	std::string req_serial = 	args.count("serial") == 0 		? "" : args.at("serial");
-	std::string req_label = 	args.count("label") == 0		? "" : args.at("label");
-	std::string req_channel = 	args.count("channel") == 0		? "" : args.at("channel");
-
-	// search for the requested devNum within the un-filterred results
-    for (size_t i = 0; i < results.size(); i++)
+    for (const SoapySDR::Kwargs &curArgs : results)
     {
-		SoapySDR::Kwargs curArgs = results[i];
-		int curDevNum = atoi(curArgs.at("device_id").c_str());
-		std::string curSerial = curArgs.at("serial");
-		std::string curLabel = curArgs.at("label");
-		std::string curChannel = curArgs.at("channel");
-		
-		if (curDevNum == req_dev_num ||
-			!curSerial.compare(req_serial) ||
-			!curLabel.compare(req_label) ||
-			!curChannel.compare(req_channel))
-		{
-			filteredResults.push_back(curArgs);
-		}
+        bool match = true;
+        for (const char *key : {"serial", "label", "device_id", "channel"})
+        {
+            if (args.count(key) != 0 && args.at(key) != curArgs.at(key)) match = false;
+        }
+        if (match) filteredResults.push_back(curArgs);
     }
 
     return filteredResults;
@@ -105,6 +90,13 @@ SoapySDR::KwargsList findCariboulite(const SoapySDR::Kwargs &args)
  **********************************************************************/
 SoapySDR::Device *makeCariboulite(const SoapySDR::Kwargs &args)
 {
+    // the device search fills these in, so without them it found no matching board
+    if (args.count("device_id") == 0 || args.count("label") == 0 || args.count("channel") == 0)
+    {
+        throw std::runtime_error( "No matching CaribouLite found. Check that the HAT is seated and that "
+                                  "'SoapySDRUtil --find' lists it, and check any serial, label, device_id "
+                                  "or channel you asked for" );
+    }
     return new Cariboulite(args);
 }
 
