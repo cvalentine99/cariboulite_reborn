@@ -83,10 +83,12 @@ public:
 	};
 
 public:
-	Stream(cariboulite_radio_state_st *radio);
+	Stream(cariboulite_radio_state_st *radio, cariboulite_channel_dir_en dir);
 	~Stream();
 	int Write(cariboulite_sample_complex_int16 *buffer, size_t num_samples, uint8_t* meta, long timeout_us);
 	int Read(cariboulite_sample_complex_int16 *buffer, size_t num_samples, uint8_t *meta, long timeout_us);
+
+	static void WaitTimeout(long timeout_us);
 
 	int ReadSamples(cariboulite_sample_complex_int16* buffer, size_t num_elements, long timeout_us);
 	int ReadSamples(sample_complex_float* buffer, size_t num_elements, long timeout_us);
@@ -101,8 +103,8 @@ public:
 	int WriteSamplesGen(void* buffer, size_t num_elements, long timeout_us);
 
 	cariboulite_channel_dir_en getInnerStreamType(void);
-    void setInnerStreamType(cariboulite_channel_dir_en dir);
 	void setDigitalFilter(DigitalFilterType type);
+	void setFilterSampleRate(double sample_rate);
 	DigitalFilterType getDigitalFilter() const { return filterType;};
 	int setFormat(const std::string &fmt);
 	inline int readerThreadRunning() {return reader_thread_running;};
@@ -111,6 +113,7 @@ public:
 public:
     cariboulite_radio_state_st *radio;
     cariboulite_channel_dir_en native_dir;
+    bool cw_output;                 // TX only: send a plain carrier (CW=1)
     size_t mtu_size;
     std::thread *reader_thread;
     int stream_active;
@@ -120,7 +123,8 @@ public:
 	cariboulite_sample_complex_int16 *interm_native_buffer1;
     cariboulite_sample_complex_int16 *interm_native_buffer2;
     cariboulite_sample_meta* interm_native_meta;
-	DigitalFilterType filterType;
+	std::mutex filter_mutex;        // the reader and the settings run in different threads
+	std::atomic<DigitalFilterType> filterType;
 	Iir::Butterworth::LowPass<DIG_FILT_ORDER>* filter_i;
 	Iir::Butterworth::LowPass<DIG_FILT_ORDER>* filter_q;
 	Iir::Butterworth::LowPass<DIG_FILT_ORDER> filt20_i;

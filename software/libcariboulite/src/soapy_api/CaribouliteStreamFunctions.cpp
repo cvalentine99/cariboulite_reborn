@@ -44,6 +44,17 @@ std::string Cariboulite::getNativeStreamFormat(const int direction, const size_t
 SoapySDR::ArgInfoList Cariboulite::getStreamArgsInfo(const int direction, const size_t channel) const
 {
 	SoapySDR::ArgInfoList streamArgs;
+	if (direction == SOAPY_SDR_TX)
+	{
+		SoapySDR::ArgInfo cw;
+		cw.key = "CW";
+		cw.value = "0";
+		cw.name = "CW output";
+		cw.description = "1 = transmit a plain carrier. Needed for TX: sending samples does not work in this version";
+		cw.type = SoapySDR::ArgInfo::STRING;
+		cw.options = {"0", "1"};
+		streamArgs.push_back(cw);
+	}
 	return streamArgs;
 }
 
@@ -102,10 +113,22 @@ SoapySDR::Stream *Cariboulite::setupStream(const int direction,
                             const std::vector<size_t> &channels, 
                             const SoapySDR::Kwargs &args)
 {
-    // stream is already pre-allocated (both for TX and RX)
+    // The streams are pre-allocated, one for RX and one for TX. Setting one up
+    // must not touch the radio: the other one may be running.
+    SoapySDR::Stream *stream = direction == SOAPY_SDR_TX ? tx_stream : rx_stream;
     SoapySDR_logf(SOAPY_SDR_INFO, "setupStream: dir= %s, format= %s", 
                                 direction == SOAPY_SDR_TX ? "TX" : "RX", 
 								format.c_str());
+
+    if (direction == SOAPY_SDR_TX)
+    {
+        auto cw = args.find("CW");
+        if (cw == args.end() || cw->second.compare("1"))
+        {
+            throw std::runtime_error( "CaribouLite: sending samples does not work in this version. "
+                                      "Only a plain carrier does, with the stream argument CW=1" );
+        }
+    }
 
 	// configure the stream
 	if (stream->setFormat(format) != 0)
@@ -114,27 +137,8 @@ SoapySDR::Stream *Cariboulite::setupStream(const int direction,
         throw std::runtime_error( "setupStream invalid format " + format );
 	}
 
-    stream->setInnerStreamType(direction == SOAPY_SDR_TX ? cariboulite_channel_dir_tx : cariboulite_channel_dir_rx);
-    
-    // Default: CW Output -> OFF
-	cariboulite_radio_set_cw_outputs(radio, false, false);
-
-    // Check if args has CW Output -> ON/OFF
-    for(auto it = args.cbegin(); it != args.cend(); ++it)
-    {   
-        if(!it->first.compare("CW") && !it->second.compare("1")) // "CW=1"
-        { // SET CW ON
-            SoapySDR_logf(SOAPY_SDR_INFO, "CW Output: ON\n");
-            cariboulite_radio_set_cw_outputs(radio, false, true);
-        }
-        else if(!it->first.compare("CW") && !it->second.compare("0")) // "CW=0"
-        { // SET CW OFF
-            SoapySDR_logf(SOAPY_SDR_INFO, "CW Output: OFF\n");
-            cariboulite_radio_set_cw_outputs(radio, false, false);
-        }
-    }
-
-    cariboulite_radio_activate_channel(radio, stream->getInnerStreamType(), false);
+    // only the TX stream can ever have this set, activateStream applies it
+    stream->cw_output = direction == SOAPY_SDR_TX;
     return stream;
 }
 
@@ -146,7 +150,22 @@ SoapySDR::Stream *Cariboulite::setupStream(const int direction,
      */
 void Cariboulite::closeStream(SoapySDR::Stream *stream)
 {
-    cariboulite_radio_activate_channel(radio, stream->getInnerStreamType(), false);
+    if (stream == active_stream) stopActiveStream();
+}
+
+//========================================================
+// Switch the radio off if one of our streams is active
+int Cariboulite::stopActiveStream(void)
+{
+    SoapySDR::Stream *stream = active_stream.exchange(NULL);
+
+    // at program exit the driver may already be released
+    if (stream == NULL || sess.sys.system_status == sys_status_unintialized) return 0;
+
+    stream->activateStream(0);
+    int ret = cariboulite_radio_activate_channel(radio, stream->getInnerStreamType(), false);
+    cariboulite_radio_set_cw_outputs(radio, false, false);
+    return ret == 0 ? 0 : SOAPY_SDR_STREAM_ERROR;
 }
 
 //========================================================
@@ -188,10 +207,35 @@ int Cariboulite::activateStream(SoapySDR::Stream *stream,
                                     const long long timeNs,
                                     const size_t numElems)
 {
-    stream->activateStream(1);
+    const char *dir = stream->getInnerStreamType() == cariboulite_channel_dir_tx ? "TX" : "RX";
+
+    // RX and TX share one radio
+    if (stream != active_stream) stopActiveStream();
+
+    cariboulite_radio_set_cw_outputs(radio, false, stream->cw_output);
     int ret = cariboulite_radio_activate_channel(radio, stream->getInnerStreamType(), true);
+    active_stream = stream;
+    if (ret != 0)
+    {
+        stopActiveStream();
+        // The raw code can't be passed on, -1 is SOAPY_SDR_TIMEOUT
+        if (ret == CARIBOULITE_RADIO_ERR_BUSY)
+        {
+            SoapySDR_logf(SOAPY_SDR_ERROR, "activateStream %s: the other channel is streaming, only one can at a time", dir);
+            return SOAPY_SDR_NOT_SUPPORTED;
+        }
+        if (ret == CARIBOULITE_RADIO_ERR_NOT_SUPPORTED)
+        {
+            SoapySDR_logf(SOAPY_SDR_ERROR, "activateStream %s: sending samples does not work in this version, only CW=1", dir);
+            return SOAPY_SDR_NOT_SUPPORTED;
+        }
+        SoapySDR_logf(SOAPY_SDR_ERROR, "activateStream %s: the radio could not be started (%d)", dir, ret);
+        return SOAPY_SDR_STREAM_ERROR;
+    }
+
+    stream->activateStream(1);
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    return ret;
+    return 0;
 }
 
 //========================================================
@@ -211,8 +255,9 @@ int Cariboulite::activateStream(SoapySDR::Stream *stream,
      */
 int Cariboulite::deactivateStream(SoapySDR::Stream *stream, const int flags, const long long timeNs)
 {
-    stream->activateStream(0);
-	return cariboulite_radio_activate_channel(radio, stream->getInnerStreamType(), false);
+    // the other stream may be running, leave it alone
+    if (stream != active_stream) return 0;
+    return stopActiveStream();
 }
 
 //========================================================
@@ -248,6 +293,13 @@ int Cariboulite::readStream(
     if (stream->getInnerStreamType() != cariboulite_channel_dir_rx)
     {
         return SOAPY_SDR_NOT_SUPPORTED;
+    }
+
+    // While inactive don't read at all: the samples could be the other channel's
+    if (stream != active_stream)
+    {
+        SoapySDR::Stream::WaitTimeout(timeoutUs);
+        return SOAPY_SDR_TIMEOUT;
     }
 
     return stream->ReadSamplesGen((void*)buffs[0], numElems, timeoutUs);

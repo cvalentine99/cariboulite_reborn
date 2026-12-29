@@ -32,6 +32,7 @@ public:
         static sys_st sys;
         static std::mutex sessionMutex;
         static size_t sessionCount;
+        static int initResult;          // what cariboulite_init_driver returned
 };
 
 /***********************************************************************
@@ -147,8 +148,15 @@ public:
 
 public:
         cariboulite_radio_state_st *radio;
-		SoapySDR::Stream* stream;
+
+        // One stream object per direction. Only the active one may touch the radio.
+        SoapySDR::Stream *rx_stream;
+        SoapySDR::Stream *tx_stream;
+        std::atomic<SoapySDR::Stream*> active_stream;
 
         // Static load time initializations
         static SoapyCaribouliteSession sess;
+
+private:
+        int stopActiveStream(void);
 };

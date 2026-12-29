@@ -1,7 +1,6 @@
 #include <SoapySDR/Device.hpp>
 #include <SoapySDR/Registry.hpp>
 #include <sstream>
-#include <iostream>
 #include "Cariboulite.hpp"
 
 
@@ -13,11 +12,6 @@ SoapySDR::KwargsList findCariboulite(const SoapySDR::Kwargs &args)
     int count = 0;
     hat_board_info_st board_info;
     std::vector<SoapySDR::Kwargs> results;
-
-	std::cout << "Printing 'findCariboulite' Request:" << std::endl;
-	for (auto const &pair: args) {
-        std::cout << "    {" << pair.first << ": " << pair.second << "}\n";
-    }
 
 	// Library Version
     cariboulite_lib_version_st lib_version;

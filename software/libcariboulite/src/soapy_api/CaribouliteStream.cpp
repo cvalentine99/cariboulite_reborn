@@ -35,7 +35,7 @@ void ReaderThread(SoapySDR::Stream* stream)
         {
             if (ret == -1)
             {
-                printf("reader thread failed to read SMI!\n");
+                SoapySDR_logf(SOAPY_SDR_ERROR, "reader thread failed to read SMI!");
             }
             // a special case for debug streams which are not
             // taken care of in the soapy front-end (ret = -2)
@@ -50,7 +50,7 @@ void ReaderThread(SoapySDR::Stream* stream)
 }
 
 //=================================================================
-SoapySDR::Stream::Stream(cariboulite_radio_state_st *radio)
+SoapySDR::Stream::Stream(cariboulite_radio_state_st *radio, cariboulite_channel_dir_en dir)
 {
     // init pointers
     reader_thread = NULL;
@@ -63,6 +63,8 @@ SoapySDR::Stream::Stream(cariboulite_radio_state_st *radio)
     
     // stream init
     this->radio = radio;
+    native_dir = dir;
+    cw_output = false;
     mtu_size = getMTUSizeElements();
     
     SoapySDR_logf(SOAPY_SDR_INFO, "Creating SampleQueue MTU: %d I/Q samples (%d bytes)", 
@@ -83,13 +85,7 @@ SoapySDR::Stream::Stream(cariboulite_radio_state_st *radio)
     interm_native_meta = new cariboulite_sample_meta[mtu_size];
     
 	filterType = DigitalFilter_None;
-	filt20_i.setup(4e6, 20e3/2);
-	filt50_i.setup(4e6, 50e3/2);
-	filt100_i.setup(4e6, 100e3/2);
-
-	filt20_q.setup(4e6, 20e3/2);
-	filt50_q.setup(4e6, 50e3/2);
-	filt100_q.setup(4e6, 100e3/2);
+	setFilterSampleRate(4e6);
     
     #if USE_ASYNC
         reader_thread_running = 1;
@@ -125,8 +121,23 @@ size_t SoapySDR::Stream::getMTUSizeElements(void)
 }
 
 //=================================================================
+// The filters depend on the sample rate, call this whenever it changes
+void SoapySDR::Stream::setFilterSampleRate(double sample_rate)
+{
+	std::lock_guard<std::mutex> lock(filter_mutex);
+	filt20_i.setup(sample_rate, 20e3/2);
+	filt50_i.setup(sample_rate, 50e3/2);
+	filt100_i.setup(sample_rate, 100e3/2);
+
+	filt20_q.setup(sample_rate, 20e3/2);
+	filt50_q.setup(sample_rate, 50e3/2);
+	filt100_q.setup(sample_rate, 100e3/2);
+}
+
+//=================================================================
 void SoapySDR::Stream::setDigitalFilter(DigitalFilterType type)
 {
+	std::lock_guard<std::mutex> lock(filter_mutex);
 	switch (type)
 	{
 		case DigitalFilter_20KHz: filter_i = &filt20_i; filter_q = &filt20_q; break;
@@ -147,12 +158,6 @@ void SoapySDR::Stream::setDigitalFilter(DigitalFilterType type)
 cariboulite_channel_dir_en SoapySDR::Stream::getInnerStreamType(void)
 {
 	return native_dir;
-}
-
-//=================================================================
-void SoapySDR::Stream::setInnerStreamType(cariboulite_channel_dir_en direction)
-{
-    native_dir = direction;
 }
 
 //=================================================================
@@ -185,13 +190,8 @@ int SoapySDR::Stream::WriteSamples(cariboulite_sample_complex_int16* buffer, siz
     int ret = cariboulite_radio_write_samples(radio, buffer, num_elements);
     if (ret < 0)
     {
-        if (ret == -1)
-        {
-            printf("Failed to write\n");
-        }
-        // a special case for debug streams which are not
-        // taken care of in the soapy front-end (ret = -2)
-        ret = 0;
+        // never 0: a program that repeats until all is sent would loop forever
+        return SOAPY_SDR_STREAM_ERROR;
     }
     return ret;
 }
@@ -258,6 +258,14 @@ int SoapySDR::Stream::WriteSamplesGen(void* buffer, size_t num_elements, long ti
 	return 0;
 }
 //=================================================================
+// Wait out a read timeout, in steps of at most 100 ms
+void SoapySDR::Stream::WaitTimeout(long timeout_us)
+{
+    if (timeout_us > 100000) timeout_us = 100000;
+    if (timeout_us > 0) std::this_thread::sleep_for(std::chrono::microseconds(timeout_us));
+}
+
+//=================================================================
 int SoapySDR::Stream::Read(cariboulite_sample_complex_int16 *buffer, size_t num_samples, uint8_t *meta, long timeout_us)
 {
     #if USE_ASYNC
@@ -271,6 +279,7 @@ int SoapySDR::Stream::Read(cariboulite_sample_complex_int16 *buffer, size_t num_
             return SOAPY_SDR_OVERFLOW;
         }
 
+        auto start = std::chrono::steady_clock::now();
         int ret = cariboulite_radio_read_samples(radio, buffer, (cariboulite_sample_meta*)meta, num_samples);
         if (ret == -1)
         {
@@ -290,7 +299,11 @@ int SoapySDR::Stream::Read(cariboulite_sample_complex_int16 *buffer, size_t num_
         }
         else if (ret == 0)
         {
-            // no data within the timeout (also the case while inactive)
+            // no data. The driver can return early (a failed tune stops the
+            // stream), so wait here or the program would spin
+            long waited_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                                    std::chrono::steady_clock::now() - start).count();
+            WaitTimeout(timeout_us - waited_us);
             return SOAPY_SDR_TIMEOUT;
         }
         return ret;
@@ -307,6 +320,7 @@ int SoapySDR::Stream::ReadSamples(cariboulite_sample_complex_int16* buffer, size
         return res;
     }
     
+	std::lock_guard<std::mutex> lock(filter_mutex);
 	if (filterType != DigitalFilter_None && filter_i != NULL && filter_q != NULL)
 	{
 		for (int i = 0; i < res; i++)
