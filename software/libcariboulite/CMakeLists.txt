@@ -42,7 +42,6 @@ add_subdirectory(src/rffc507x EXCLUDE_FROM_ALL)
 add_subdirectory(src/hat EXCLUDE_FROM_ALL)
 add_subdirectory(src/production_utils EXCLUDE_FROM_ALL)
 add_subdirectory(src/zf_log EXCLUDE_FROM_ALL)
-add_subdirectory(src/iir EXCLUDE_FROM_ALL)
 
 # Create the library cariboulite
 add_library(cariboulite STATIC ${SOURCES_LIB} ${SOURCES_CPP_LIB})
@@ -63,9 +62,36 @@ set_target_properties(cariboulite_shared PROPERTIES OUTPUT_NAME cariboulite)
 #--------------------------------------
 find_package(SoapySDR CONFIG)
 if (NOT SoapySDR_FOUND)
-    message(WARNING "SoapySDR development files not found - skipping support")
-    return()
+    message(WARNING "SoapySDR development files not found (sudo apt install libsoapysdr-dev soapysdr-tools) - building without SoapySDR support")
 endif ()
+
+# Install next to SoapySDR. Both stay empty when SoapySDRUtil is missing.
+execute_process (
+    COMMAND bash -c "SoapySDRUtil --info | grep 'Search path' | cut -d':' -f2 | xargs | cut -d' ' -f1 | xargs"
+    OUTPUT_VARIABLE SOAPY_DEST
+)
+string(STRIP "${SOAPY_DEST}" SOAPY_DEST)
+
+execute_process (
+    COMMAND bash -c "SoapySDRUtil --info | grep 'Search path' | cut -d':' -f2 | xargs | cut -d' ' -f1 | awk -F '/lib/' '{print $1}' | xargs"
+    OUTPUT_VARIABLE BIN_DEST
+)
+string(STRIP "${BIN_DEST}" BIN_DEST)
+if (NOT BIN_DEST)
+    set(BIN_DEST ${CMAKE_INSTALL_PREFIX})
+endif ()
+
+if (SoapySDR_FOUND)
+# The filters of the Soapy module come from a git submodule
+if (NOT EXISTS "${PROJECT_SOURCE_DIR}/src/iir/CMakeLists.txt")
+    get_filename_component(REPO_DIR "${PROJECT_SOURCE_DIR}/../.." ABSOLUTE)
+    message(FATAL_ERROR "The git submodule src/iir is missing. Fetch it with:\n"
+                        "  git -C \"${REPO_DIR}\" submodule update --init\n"
+                        "This needs a git clone, a downloaded zip file does not work.")
+endif ()
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5)   # CMake 4 refuses the version iir asks for
+add_subdirectory(src/iir EXCLUDE_FROM_ALL)
+unset(CMAKE_POLICY_VERSION_MINIMUM)
 
 if(CMAKE_COMPILER_IS_GNUCXX)
     include(CheckCXXCompilerFlag)
@@ -80,18 +106,6 @@ if(CMAKE_COMPILER_IS_GNUCXX)
     add_definitions(-Wno-unused-parameter -Wno-missing-field-initializers -Wno-parentheses -Wno-psabi)
 endif(CMAKE_COMPILER_IS_GNUCXX)
 
-execute_process (
-    COMMAND bash -c "SoapySDRUtil --info | grep 'Search path' | cut -d':' -f2 | xargs | cut -d' ' -f1 | xargs"
-    OUTPUT_VARIABLE SOAPY_DEST
-)
-string(STRIP ${SOAPY_DEST} SOAPY_DEST)
-
-execute_process (
-    COMMAND bash -c "SoapySDRUtil --info | grep 'Search path' | cut -d':' -f2 | xargs | cut -d' ' -f1 | awk -F '/lib/' '{print $1}' | xargs"
-    OUTPUT_VARIABLE BIN_DEST
-)
-string(STRIP ${BIN_DEST} BIN_DEST)
-
 SOAPY_SDR_MODULE_UTIL(
     TARGET SoapyCariboulite
     SOURCES
@@ -102,10 +116,11 @@ SOAPY_SDR_MODULE_UTIL(
         src/soapy_api/CaribouliteStream.cpp
         src/soapy_api/CaribouliteSession.cpp
         src/soapy_api/CaribouliteSensors.cpp
-    LIBRARIES cariboulite iir
-    DESTINATION ${SOAPY_DEST}
+    LIBRARIES cariboulite iir_static
+    DESTINATION "${SOAPY_DEST}"
     PREFIX ""
 )
+endif (SoapySDR_FOUND)
 
 # ----------------------------------
 # TESTS - source files for the tests
@@ -134,21 +149,21 @@ set_target_properties( fpgacomm PROPERTIES RUNTIME_OUTPUT_DIRECTORY test)
 # ------------
 
 install(TARGETS cariboulite 
-        LIBRARY DESTINATION ${BIN_DEST}/lib/
-        ARCHIVE DESTINATION ${BIN_DEST}/lib/
-        PUBLIC_HEADER DESTINATION ${BIN_DEST}/include/)
+        LIBRARY DESTINATION "${BIN_DEST}/lib/"
+        ARCHIVE DESTINATION "${BIN_DEST}/lib/"
+        PUBLIC_HEADER DESTINATION "${BIN_DEST}/include/")
         
 install(TARGETS cariboulite_shared
-        LIBRARY DESTINATION ${BIN_DEST}/lib/
-        ARCHIVE DESTINATION ${BIN_DEST}/lib/
-        PUBLIC_HEADER DESTINATION ${BIN_DEST}/include/)
+        LIBRARY DESTINATION "${BIN_DEST}/lib/"
+        ARCHIVE DESTINATION "${BIN_DEST}/lib/"
+        PUBLIC_HEADER DESTINATION "${BIN_DEST}/include/")
 
 # generate pc file for pkg-config
 set(PC_FILE cariboulite)
 configure_file(cariboulite.pc.in
                cariboulite.pc @ONLY)        
 install(FILES ${CMAKE_BINARY_DIR}/cariboulite.pc 
-        DESTINATION ${BIN_DEST}/lib/pkgconfig/)
+        DESTINATION "${BIN_DEST}/lib/pkgconfig/")
         
 #install(TARGETS cariboulite_test_app DESTINATION ${BIN_DEST}/bin/)
-install(TARGETS cariboulite_util DESTINATION ${BIN_DEST}/bin/)
+install(TARGETS cariboulite_util DESTINATION "${BIN_DEST}/bin/")
