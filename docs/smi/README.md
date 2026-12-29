@@ -33,41 +33,8 @@ with no specific relation with CaribouLite and should support high speed streami
 receiver, or SDR). Currently the module is not enough general.
 - Bugs - solving them is an iterative task. Though some of the bugs pop out frequently, tracking their source is time consuming.
 
-# Steps to Compiling
-When the kernel module is not applicable to the kernel version the following is expected when starting the system:
-```
-...
-      05-30 17:02:39.490  2342  2342 I CARIBOU_SMI caribou_smi_init@caribou_smi.c:493 initializing caribou_smi
-      05-30 17:02:39.505  2342  2342 D CARIBOU_SMI_MODULES caribou_smi_check_modules@caribou_smi_modules.c:112 Loading smi-stream module
--->   05-30 17:02:39.506  2342  2342 E CARIBOU_SMI_MODULES caribou_smi_insert_smi_modules@caribou_smi_modules.c:71 Module insertion 'smi_stream_dev' failed
--->   05-30 17:02:39.506  2342  2342 E CARIBOU_SMI caribou_smi_init@caribou_smi.c:502 Problem reloading SMI kernel modules
--->   05-30 17:02:39.506  2342  2342 E CARIBOULITE Setup cariboulite_init_submodules@cariboulite_setup.c:286 Error setting up smi submodule
-      05-30 17:02:39.506  2342  2342 D CARIBOULITE Setup cariboulite_release_submodules@cariboulite_setup.c:442 CLOSE FPGA communication
-      05-30 17:02:39.506  2342  2342 I IO_UTILS_SPI io_utils_spi_remove_chip@io_utils_spi.c:475 removing an spi device with handle 0
-...
-```
-
-This indicates that the kernel module cannot be loaded as part of your kernel and it needs to be recompiled.
-
-The generic installation script in the root directory should solve this issue, but if we want to perform the compilation task in a more surgical manner,
-we need to go to the kernel module source directory `software/libcariboulite/src/caribou_smi/kernel` and recompile it.
-1. Make sure the system has the linux kernel headers are installed. If not, run the following:
-`sudo apt-get -y install raspberrypi-kernel-headers module-assistant`
-2. Go to the kernel module directory:
-`cd software/libcariboulite/src/caribou_smi/kernel`
-3. Create an internal build directory:
-`mkdir build && cd build`
-if this directory already exists, we need to delete its contents as the CMAKE generator has a search path for the kernel src directory.
-Once cmake is run, the the kernel-src directory path cannot be changed. The only way to re-search the directory is to delete the contents
-of the build subdir and regenerate makefile with CMAKE:
-`rm -R *`
-4. Generate makefile: `cmake ../`
-5. Build the .ko object: `make`
-6. Once build, the ko file is created, but an additional script is used to embed this file into the user-mode software (as a binary blob).
-As a result the main software needs to be recompiled just after the kernel module is compiled.
-
-Note: This is quite a long process that can be skipped once we develop a good update / installation script that is robust.
-We call for ideas from the contributors to make this process faster and easier.
+# Installing the module
+`./install.sh` in the main folder builds `smi_stream_dev` from the [driver](../../driver) folder and installs it. To do only that step, run `driver/install.sh install`, then reboot. It has to be repeated after every kernel update. The Raspberry Pi 5 has no SMI bus and does not use it.
 
 # API
-Our implemented API (user-mode) driver is located in: [Caribou-SMI API Driver](https://github.com/cariboulabs/cariboulite/blob/main/software/libcariboulite/src/caribou_smi/README.md)
+Our implemented API (user-mode) driver is located in: [Caribou-SMI API Driver](../../software/libcariboulite/src/caribou_smi/README.md)

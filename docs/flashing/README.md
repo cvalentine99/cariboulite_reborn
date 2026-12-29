@@ -3,6 +3,8 @@ Each CaribouLite is pre-configured by the contract manufacturer before shipping.
 
 CaribouLite doesn't have an FPGA configuration flash device, as the ICE40 device is dynamically configured by the RPI quickly and on-demand. It rather has a general board configuration device (EEPROM) as required by RPi's HAT device rules.
 
+This software only reads the EEPROM. If yours is blank, it can be written with the Raspberry Pi tools linked below. We have not tried that, and a wrong image can stop the Pi from setting up its pins.
+
 ## EEPROM Data Structure
 The code is located [here](../../software/libcariboulite/src/hat) and is based on [RPi EERPROM Utils Tools](https://github.com/raspberrypi/hats/tree/master/eepromutils) provided by RaspberryPi. The ID EEPROM internal structure is described [here](https://github.com/raspberrypi/hats/blob/master/eeprom-format.md).
 
@@ -38,10 +40,6 @@ cat uuid
 # vendor: "CaribouLabs.co"
 cat vendor
 ```
-
-## Reprogramming the EEPROM
-Reprogramming the EEPROM is possible using our EEPROM utilities.
-More info - coming soon.
 
 # License
 <a rel="license" href="http://creativecommons.org/licenses/by-sa/4.0/"><img alt="Creative Commons License" style="border-width:0" src="https://i.creativecommons.org/l/by-sa/4.0/88x31.png" /></a><br />This work is licensed under a <a rel="license" href="http://creativecommons.org/licenses/by-sa/4.0/">Creative Commons Attribution-ShareAlike 4.0 International License</a>.

@@ -24,7 +24,7 @@ This is a modified version of [CaribouLabs' CaribouLite](https://github.com/cari
 |---|---|
 | Receive, both channels, up to 4 MSPS | Works, tested on a Pi 5 with the full (6 GHz) board |
 | Both channels at the same time | No, one at a time (on every Pi) |
-| Receive above 2495 MHz | Not proven. The one board we have hears nothing up there, probably a hardware fault on that board |
+| Receive above 2495 MHz | Not proven with this software. The one board we have hears nothing up there, probably a hardware fault on that board: others have received up to 6 GHz on their boards, with other software |
 | Sending your own samples | **Does not work on any Pi in this version.** The software refuses it |
 | Sending a plain carrier (`CW=1`, the CW and synthesizer menus) | **These switch on a real transmitter.** Not tested on the Pi 5 |
 | Compute Module 5, 2.4 GHz-only (ISM) board | Not tested |
@@ -35,7 +35,7 @@ Found something that works or doesn't on a board we don't have? Please open an i
 # Getting Started on a Raspberry Pi 5
 **Only fit or remove the HAT with the power unplugged.**
 
-1. Install the current 64-bit Raspberry Pi OS (Debian 13 "Trixie"; Lite is fine) and update it. `uname -r` must show **6.18 or later**.
+1. Install the current 64-bit Raspberry Pi OS (Debian 13 "Trixie"; Lite is fine) and update it. `uname -r` must show **6.18.60 or later**.
     ```
     sudo apt update && sudo apt full-upgrade
     ```
@@ -71,8 +71,13 @@ To test the board without SoapySDR, build the receive-only check in `software/li
 
 ## Good to know
 - **Sample rates**: 4000, 2000, 1333, 1000, 800, 667, 500 and 400 kSPS. Any other rate becomes 4 MSPS, with a warning in the log. Tell programs that expect something else, for example `rtl_433 -d driver=Cariboulite -s 1000k`.
+- **Pick the channel.** `driver=Cariboulite` alone opens `S1G`, which only covers 377-530 and 779-1020 MHz. For everything else use `driver=Cariboulite,channel=HiF`.
 - **One program at a time.** A second one is refused while the first is running. `SoapySDRUtil --find` still lists the radios then, but they can't be opened.
-- **Transmitting**: check what is allowed where you live, and use a dummy load. If a transmitting program is killed with `kill -9`, its carrier can stay on. Run `SoapySDRUtil --find` once to reset the radio, or remove the power.
+- **Gain**: the automatic gain is on until you switch it off. To set the gain yourself (0 to 69 dB in steps of 3), call `setGainMode(..., false)` first.
+- **Tuning**: there can be a spike in the middle of the spectrum, so tune some tens of kHz beside the signal you want. On `HiF` expect to be off by a few hundred Hz, plus the error of the board's crystal. For narrow signals measure it once and correct it in your program.
+- **`HiF` below 30 MHz** can be tuned, but it is outside the specification of the board.
+- **Lost samples** are reported to your program as an overflow. Samples lost inside the FPGA can't be counted, so for long gaps in reading the count can be too low.
+- **Transmitting**: check what is allowed where you live, and use a dummy load. If a transmitting program is killed with `kill -9`, its carrier can stay on. Run `SoapySDRUtil --probe="driver=Cariboulite"` once to reset the radio, or remove the power.
 - **HiF channel**: tune again after switching between receive and CW. The antenna path is only set while tuning.
 
 ## If it doesn't work
@@ -81,11 +86,27 @@ To test the board without SoapySDR, build the receive-only check in `software/li
 | No CaribouLite HAT found | Unplug the power, press the HAT down evenly on all 40 pins, start again |
 | Can't open `/dev/spidev1.0` | Check both `dtoverlay` lines above and reboot. `groups` must list `spi` |
 | Couldn't open the PIO, or `/dev/gpiomem0` | `groups` must list `gpio`. Add yourself with `sudo usermod -aG gpio,spi $USER`, then log out and in |
-| Kernel 6.18 or later is needed | Update as in step 1 and reboot |
+| Kernel 6.18.60 or later is needed | Update as in step 1 and reboot. Earlier 6.18 kernels lack the DMA mode this needs, or have an unfinished version of it |
 | Built without PIO support | `sudo apt install libpio-dev`, then run `./install.sh` again |
-| Another program is using the CaribouLite | Close the other program |
+| Another program is using the CaribouLite | Close the other program. `fuser -v /dev/spidev1.0` shows which one it is (for another user's program, use `sudo`) |
+| The modem doesn't answer | Unplug the power, press the HAT down evenly and start again. Then check both `dtoverlay` lines above |
+| Tuning fails, or there are no samples | The frequency is outside the channel's range, see "Pick the channel" |
+| Python says "no match" for `SoapySDR.Device(dict(...))` | Use a string: `SoapySDR.Device("driver=Cariboulite,channel=HiF")`. The SoapySDR package of Debian 13 doesn't take a dictionary |
 | `dmesg` says "requested source burst length 8 exceeds supported burst length 7 - data may be lost" | Ignore it. It is a false alarm in some kernels (6.18.65 for one), [already fixed](https://github.com/raspberrypi/linux/commit/ad827f9fe71a185e6e0ac34b14a91a38c99a9ca3) for later ones. We numbered every sample to check, and none were lost |
 | `dmesg` says "Undervoltage detected!" | The Pi isn't getting enough power. Use a 5 V 5 A supply made for the Pi 5, plugged straight into the Pi |
+
+## Listening from another computer
+The Pi can pass the radio on over the network with [SoapyRemote](https://github.com/pothosware/SoapyRemote). On the Pi:
+```
+sudo apt install soapyremote-server
+```
+This also starts the server, now and at every boot. To switch it off: `sudo systemctl disable --now soapyremote-server`.
+
+On the other computer, install `soapysdr-module-remote` and use this as the device:
+```
+driver=remote,remote=tcp://<address of the Pi>:55132,remote:driver=Cariboulite,remote:channel=HiF
+```
+Anyone on the network can use the radio while the server runs, so don't open that port to the internet. 4 MSPS is 128 Mbit/s: use a cable, or a lower sample rate.
 
 # Raspberry Pi 4 and older
 These use the SMI bus and a kernel module. Follow [installation.md](installation.md). Two differences from the Pi 5: do **not** add the empty `dtoverlay=` line, because these boards need the settings stored on the HAT, and run `./install.sh` again after every kernel update, because the module is built for one kernel.

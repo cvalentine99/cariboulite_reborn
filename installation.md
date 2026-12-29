@@ -3,7 +3,7 @@ These steps go from an empty SD card to a working CaribouLite. The settings diff
 
 | Board | System | How samples reach the Pi |
 |---|---|---|
-| Raspberry Pi 5 | Current 64-bit Raspberry Pi OS (Debian 13 "Trixie") with **kernel 6.18 or later** | PIO block of the RP1 chip, no kernel module |
+| Raspberry Pi 5 | Current 64-bit Raspberry Pi OS (Debian 13 "Trixie") with **kernel 6.18.60 or later** | PIO block of the RP1 chip, no kernel module |
 | Raspberry Pi 4 and older | 64-bit Raspberry Pi OS. This version of the software **has not been tested on these boards** | SMI bus, with a kernel module that is built during the installation |
 
 **Only fit or remove the HAT with the power unplugged.** Shutting the system down is not enough, the 40-pin header still has power.
@@ -44,7 +44,7 @@ These steps go from an empty SD card to a working CaribouLite. The settings diff
    sudo apt update && sudo apt full-upgrade
    sudo reboot
    ```
-   On a Raspberry Pi 5, `uname -r` must now show 6.18 or later.
+   On a Raspberry Pi 5, `uname -r` must now show 6.18.60 or later.
 
 ## Settings in config.txt
 The file is `/boot/firmware/config.txt`, or `/boot/config.txt` on older systems. Edit it with `sudo nano /boot/firmware/config.txt`.
@@ -59,7 +59,7 @@ The file is `/boot/firmware/config.txt`, or `/boot/config.txt` on older systems.
    [all]
    dtoverlay=spi1-3cs
    ```
-3. CaribouLite uses the pins of SPI0, the ARM I2C and the serial port for its samples, so these must stay off. Put a `#` in front of any `dtparam=spi=on`, `dtparam=i2c_arm=on` or `dtparam=uart0=on`.
+3. CaribouLite uses the pins of SPI0, the ARM I2C and the serial port for its samples, so these must stay off. Put a `#` in front of any `dtparam=spi=on`, `dtparam=i2c_arm=on` or `dtparam=uart0=on`. The same goes for sound HATs (`dtparam=i2s=on` and overlays such as `hifiberry-...`).
 
 **Raspberry Pi 4 and older**
 1. Add this at the end of the file:
@@ -69,8 +69,10 @@ The file is `/boot/firmware/config.txt`, or `/boot/config.txt` on older systems.
    dtparam=i2c_vc=on
    enable_uart=0
    ```
-2. Put a `#` in front of any `dtparam=spi=on` or `dtparam=i2c_arm=on`, remove any `enable_uart=1`, and remove any `console=serial0,...` from `cmdline.txt` in the same folder. CaribouLite uses these pins for its samples.
+2. Put a `#` in front of any `dtparam=spi=on` or `dtparam=i2c_arm=on`, remove any `enable_uart=1`, and remove any `console=serial0,...` from `cmdline.txt` in the same folder. CaribouLite uses these pins for its samples. The same goes for sound HATs (`dtparam=i2s=on` and overlays such as `hifiberry-...`). If you used an earlier CaribouLite version, also remove its old lines `dtoverlay=smi`, `dtoverlay=smi-dev` and `dtparam=spi_vc=on`.
 3. Do **not** add the empty `dtoverlay=` line of the Raspberry Pi 5. These boards need the settings stored on the HAT.
+
+Don't combine CaribouLite with other HATs, or with fans and cases that connect to the 40 pins. It uses all of GPIO 2 to 27. The Raspberry Pi 5's own fan connector is fine.
 
 Then run `sudo poweroff`, unplug the power, fit the HAT on all 40 pins, and power up again.
 
@@ -92,7 +94,7 @@ Then run `sudo poweroff`, unplug the power, fit the HAT on all 40 pins, and powe
 
 On a Raspberry Pi 4 or older, run `./install.sh` again after every kernel update, because the module is built for one kernel.
 
-No `sudo` is needed to use the radio. Your user must be in the groups `gpio` and `spi`, which is the default on Raspberry Pi OS. Check with `groups`. To add yourself, run `sudo usermod -aG gpio,spi $USER`, then log out and in again.
+No `sudo` is needed to use the radio. Your user must be in the groups `gpio` and `spi`, which is the default on Raspberry Pi OS. Other systems, such as Ubuntu, have not been tested and may give these devices to another group. Check with `groups`. To add yourself, run `sudo usermod -aG gpio,spi $USER`, then log out and in again.
 
 ## Testing
 1. Is the HAT detected?
@@ -114,7 +116,7 @@ No `sudo` is needed to use the radio. Your user must be in the groups `gpio` and
    ls /dev/smi /dev/spidev1.*
    lsmod | grep smi
    ```
-   should list `/dev/smi`, three SPI devices, and the `smi_stream_dev` module.
+   should list `/dev/smi`, three SPI devices, and the `smi_stream_dev` module. If `/dev/smi` is missing, check that `/proc/device-tree/hat` exists and that `config.txt` has no empty `dtoverlay=` line.
 
 3. Does SoapySDR find the radio?
    ```
