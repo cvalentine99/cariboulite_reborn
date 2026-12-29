@@ -902,6 +902,7 @@ int cariboulite_radio_set_frequency(cariboulite_radio_state_st* radio,
             modem_act_freq = at86rf215_setup_channel (&radio->sys->modem, 
                                                     at86rf215_rf_channel_2400mhz, 
                                                     (uint32_t)f_rf);
+            caribou_smi_invert_iq(&radio->sys->smi, false);
 
             radio->if_frequency = 0;
             radio->lo_pll_locked = true;
@@ -958,6 +959,7 @@ int cariboulite_radio_set_frequency(cariboulite_radio_state_st* radio,
             act_freq = lo_act_freq - modem_act_freq;
             
             // setup fpga RFFE <= upconvert (tx / rx)
+            // the LO is above the signal, which mirrors the spectrum: swap I and Q back
             conversion_direction = conversion_dir_up;
             caribou_smi_invert_iq(&radio->sys->smi, true);
         }
@@ -974,7 +976,7 @@ int cariboulite_radio_set_frequency(cariboulite_radio_state_st* radio,
             lo_act_freq = 0;
             act_freq = modem_act_freq;
             conversion_direction = conversion_dir_none;
-            caribou_smi_invert_iq(&radio->sys->smi, true);
+            caribou_smi_invert_iq(&radio->sys->smi, false);
         }
         //-------------------------------------
         else if ( f_rf >= (CARIBOULITE_2G4_MAX) && 
@@ -995,8 +997,9 @@ int cariboulite_radio_set_frequency(cariboulite_radio_state_st* radio,
             act_freq = lo_act_freq + modem_act_freq;
 
             // setup fpga RFFE <= downconvert (tx / rx)
+            // the LO is below the signal, so the spectrum keeps its direction
             conversion_direction = conversion_dir_down;
-            caribou_smi_invert_iq(&radio->sys->smi, true);
+            caribou_smi_invert_iq(&radio->sys->smi, false);
         }
         //-------------------------------------
         else

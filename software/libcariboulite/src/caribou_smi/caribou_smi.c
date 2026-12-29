@@ -350,11 +350,9 @@ static int caribou_smi_rx_data_analyze(caribou_smi_st* dev,
         //  [31:30] [   29:17   ]   [ 16  ]     [ 15:14 ]   [   13:1    ]   [   0   ]
         //  [ '10'] [ I sample  ]   [ '0' ]     [  '01' ]   [  Q sample ]   [  'S'  ]
 
-        // S1G: the word carries Q in bits 13:1 and I in bits 29:17.
-        // HiF: the two fields are exchanged when dev->invert_iq is set. That
-        // was hard-coded before; the flag defaults to true and every HiF
-        // tuning range sets it to true, so behaviour is unchanged until a
-        // range is given a different value (see cariboulite_radio.c).
+        // The word carries I in bits 29:17 and Q in bits 13:1. On HiF the two
+        // are exchanged when dev->invert_iq is set, which mirrors the spectrum.
+        // Only the up-conversion range needs that (see cariboulite_radio.c).
         bool swap_iq = (channel == caribou_smi_channel_2400) && dev->invert_iq;
 
         for (i = 0; i < actual_length / CARIBOU_SMI_BYTES_PER_SAMPLE; i++)
@@ -589,7 +587,7 @@ int caribou_smi_init(caribou_smi_st* dev,
     memset(&dev->debug_data, 0, sizeof(caribou_smi_debug_data_st));
 
     dev->debug_mode = caribou_smi_none;
-    dev->invert_iq = true;      // matches the previous hard-coded HiF decode
+    dev->invert_iq = false;     // set by each HiF tuning range
     dev->rx_dropped_supported = true;
     dev->sample_rate = CARIBOU_SMI_SAMPLE_RATE;
     dev->initialized = 1;
