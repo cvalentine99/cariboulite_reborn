@@ -45,6 +45,15 @@ static void io_utils_fill_sys_info(io_utils_sys_info_st *sys_info)
         sys_info->sys_clock_hz = 600000000;
         sys_info->bus_reg_base = 0x7E000000;
     }
+    else if (!strcmp(sys_info->processor, "BCM2712"))
+    {
+        // PI5 / CM5 - the header pins are on the RP1, reached through
+        // /dev/gpiomem0, so there is no legacy register base to report
+        sys_info->processor_type = io_utils_processor_BCM2712;
+        sys_info->phys_reg_base = 0;
+        sys_info->sys_clock_hz = 0;
+        sys_info->bus_reg_base = 0;
+    }
     else
     {
         // USE ZERO AS DEFAULT
@@ -60,6 +69,7 @@ static void io_utils_fill_sys_info(io_utils_sys_info_st *sys_info)
     else if (!strcmp(sys_info->ram, "2G")) sys_info->ram_size_mbytes = 2000;
     else if (!strcmp(sys_info->ram, "4G")) sys_info->ram_size_mbytes = 4000;
     else if (!strcmp(sys_info->ram, "8G")) sys_info->ram_size_mbytes = 8000;
+    else if (!strcmp(sys_info->ram, "16G")) sys_info->ram_size_mbytes = 16000;
 	
 	io_utils_get_rpi_serial_number(sys_info->serial_number, 31);
 }
@@ -136,6 +146,8 @@ int io_utils_get_rpi_info(io_utils_sys_info_st *info)
                case '1': info->type = "Pi 4 Model B"; info->p1_revision = 3; break;
                case '3': info->type = "Pi 400"; info->p1_revision = 3; break;
                case '4': info->type = "Compute Module 4"; info->p1_revision = 0; break;
+               case '7': info->type = "Pi 5 Model B"; info->p1_revision = 3; break;
+               case '8': info->type = "Compute Module 5"; info->p1_revision = 0; break;
                default : info->type = "Unknown"; info->p1_revision = 3; break;
             } break;
          default: info->type = "Unknown"; info->p1_revision = 3; break;
@@ -146,6 +158,7 @@ int io_utils_get_rpi_info(io_utils_sys_info_st *info)
          case '1': info->processor = "BCM2836"; break;
          case '2': info->processor = "BCM2837"; break;
          case '3': info->processor = "BCM2711"; break;
+         case '4': info->processor = "BCM2712"; break;
          default : info->processor = "Unknown"; break;
       }
       switch (revision[len-5]) {
@@ -164,6 +177,7 @@ int io_utils_get_rpi_info(io_utils_sys_info_st *info)
          case 3: info->ram = "2G"; break;
          case 4: info->ram = "4G"; break;
          case 5: info->ram = "8G"; break;
+         case 6: info->ram = "16G"; break;
          default: info->ram = "Unknown"; break;
       }
    } else {

@@ -5,15 +5,19 @@
 #define ZF_LOG_DEF_SRCLOC ZF_LOG_SRCLOC_LONG
 #define ZF_LOG_TAG "IO_UTILS_Main"
 
+#include <stdbool.h>
 #include <time.h>
 //#include "pigpio/pigpio.h"
 #include "zf_log/zf_log.h"
 #include "io_utils.h"
+#include "rpi/rp1_gpio.h"
 
 
 // DEFINITIONS
 
 // STATIC VARIABLES
+// set when the header pins are driven by an RP1 (Pi 5, CM5)
+static bool io_utils_use_rp1 = false;
 static char *io_utils_gpio_mode_strs[] = {"IN","OUT","ALT5","ALT4","ALT0","ALT1","ALT2","ALT3"};
 
 // STATIC FUNCTIONS
@@ -24,6 +28,13 @@ int io_utils_setup()
 {
     ZF_LOGD("initializing rpi");
 
+    io_utils_use_rp1 = rp1_gpio_is_present();
+    if (io_utils_use_rp1)
+    {
+        ZF_LOGI("RP1 board detected (Pi 5 / CM5)");
+        return rp1_gpio_init();
+    }
+
     rpi_init(0);
 
     return 0;
@@ -32,13 +43,19 @@ int io_utils_setup()
 //=============================================================================================
 void io_utils_cleanup()
 {
+    if (io_utils_use_rp1)
+    {
+        rp1_gpio_close();
+        return;
+    }
     rpi_close();
 }
 
 //=============================================================================================
 inline void io_utils_set_pullupdn(int gpio, io_utils_pull_en pud)
 {
-    gpio_enable_pud(gpio, pud);
+    if (io_utils_use_rp1) rp1_gpio_set_pull(gpio, pud);
+    else gpio_enable_pud(gpio, pud);
 }
 
 //=============================================================================================
@@ -57,7 +74,12 @@ char* io_utils_get_alt_from_mode(io_utils_alt_en mode)
 //=============================================================================================
 inline int io_utils_get_gpio_mode(int gpio, int print)
 {   
-    int value = get_gpio_config(gpio);
+    int value = io_utils_use_rp1 ? rp1_gpio_get_config(gpio) : get_gpio_config(gpio);
+    if (value < 0)
+    {
+        if (print) printf("GPIO #%d, mode: other\n", gpio);
+        return value;
+    }
 
     if (print) printf("GPIO #%d, mode: %s (%d)\n", gpio, io_utils_gpio_mode_strs[value], value);
     return value;
@@ -66,13 +88,15 @@ inline int io_utils_get_gpio_mode(int gpio, int print)
 //=============================================================================================
 inline void io_utils_set_gpio_mode(int gpio, io_utils_alt_en mode)
 {
-    gpio_config(gpio, mode);
+    if (io_utils_use_rp1) rp1_gpio_config(gpio, mode);
+    else gpio_config(gpio, mode);
 }
 
 //=============================================================================================
 inline void io_utils_write_gpio(int gpio, int value)
 {
-    gpio_write(gpio, value);
+    if (io_utils_use_rp1) rp1_gpio_write(gpio, value);
+    else gpio_write(gpio, value);
 }
 
 //=============================================================================================
@@ -102,7 +126,7 @@ int io_utils_wait_gpio_state(int gpio, int state, int cnt)
 //=============================================================================================
 inline int io_utils_read_gpio(int gpio)
 {
-    return gpio_read(gpio);
+    return io_utils_use_rp1 ? rp1_gpio_read(gpio) : gpio_read(gpio);
 }
 
 //=============================================================================================

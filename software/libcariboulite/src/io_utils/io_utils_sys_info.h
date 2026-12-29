@@ -23,6 +23,7 @@ typedef enum
     io_utils_processor_BCM2837 = 2,
     io_utils_processor_BCM2711 = 3,
     io_utils_processor_UNKNOWN = 4,
+    io_utils_processor_BCM2712 = 5,
 } io_utils_processor_type_en;
 
 typedef struct

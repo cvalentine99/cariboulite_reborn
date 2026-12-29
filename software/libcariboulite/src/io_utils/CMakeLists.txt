@@ -10,7 +10,7 @@ include_directories(${SUPER_DIR})
 #However, the file(GLOB...) allows for wildcard additions:
 set(SOURCES_LIB io_utils.c io_utils_spi.c io_utils_sys_info.c io_utils_fs.c io_utils_i2c.c)
 #set(SOURCES_PIG_LIB pigpio/pigpio.c pigpio/command.c)
-set(SOURCES_RPI_LIB rpi/rpi.c)
+set(SOURCES_RPI_LIB rpi/rpi.c rpi/rp1_gpio.c)
 set(SOURCES_SPIDEV_LIB spidev/spi.c)
 set(EXTERN_LIBS ${SUPER_DIR}/zf_log/build/libzf_log.a)
 #add_compile_options(-Wall -Wextra -pedantic -Werror)
