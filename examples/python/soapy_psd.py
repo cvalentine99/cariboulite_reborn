@@ -53,7 +53,7 @@ if (rc != N):
     exit
 
 s_real = rx_buff[::2].astype(np.float32)
-s_imag = -rx_buff[1::2].astype(np.float32)
+s_imag = rx_buff[1::2].astype(np.float32)
 x = s_real + 1j*s_imag
 
 ## PSD
