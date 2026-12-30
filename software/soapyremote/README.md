@@ -34,7 +34,7 @@ python3 stream_check.py "driver=remote,remote=tcp://127.0.0.1:55132,remote:drive
 The user must be `soapyremote`, and the stream check must say `PASS`. Then try to connect from a computer that is **not** listed: it must time out.
 
 ## Good to know
-- Programs can't find the server by themselves, because announcing it on the network is blocked. Use the full device string. The log shows this as `SoapySSDPEndpoint::sendTo ... Operation not permitted`, which is harmless.
+- The server is still announced on the network, by the Pi's mDNS service (Avahi). Some programs find it that way, others need the full device string. Being able to see it does not let a computer in. Its other announcement, SSDP, is blocked. The log shows that as `SoapySSDPEndpoint::sendTo ... Operation not permitted`, which is harmless.
 - After every exit the service opens the radio once, which switches the transmitters off. A program killed with `kill -9` can't do that itself.
 
 ## Remove
