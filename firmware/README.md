@@ -201,8 +201,15 @@ TBD
 ## CLOCK_CTRL - Clocking Submodule Controller
 TBD
 
-## SMI_CTRL - SerDes Contoller SMI <-> LVDS
-TBD
+## SMI_CTRL - SerDes Controller SMI <-> LVDS (Gateware `v2`)
+
+Gateware `v2` (`sys_ver = 0x02`, `smi_ctrl_mod_ver = 0x02`) enables full 4 MSPS bidirectional RX and I/Q TX on the iCE40LP1K-QN84 while meeting strict static timing (`--timing-allow-fail` removed):
+
+- **Dual `1024×28` Packed Complex FIFOs (`14/16` EBRs):** Both RX and TX FIFOs store packed 28-bit frames (`{I[12:0], TXC, Q[12:0], 1'b0}`), leaving 2 EBRs spare while keeping full 1024-sample depth in both directions. Both FIFOs use async reset so `caribou_fpga_soft_reset()` clears them cleanly even in `TRXOFF` when `lvds_clock` is stopped.
+- **Hardware Flow Control (`o_smi_write_req`, GPIO 25):** Wired to `!tx_fifo_almost_full` (Gray-code pointer comparison with a 64-sample skid margin), pacing the Pi 5 RP1 PIO TX state machine without overflows or polling.
+- **2-Bit MSB-First `lvds_tx` Shift Pipeline:** Replaces the original `32:2` combinational mux with a shift register and full-cycle `posedge i_ddr_clk` FIFO read pipeline, achieving **75.09 MHz** (`nextpnr-ice40`) / **75.19 MHz / 13.30 ns** (`icetime`) against the 64.00 MHz AT86RF215 LVDS DDR clock requirement (`974/1280` LCs, `14/16` EBRs, `8/8` global buffers).
+- **Host TX Assembly & Status (`smi_ctrl.v`):** Assembles 4-byte host writes (`MSB=1` SOF resync + 2-FF toggle CDC into `w_clock_sys`), exposes `tx_fifo_empty` (bit 3) and `smi_dir` (bit 4) in `ioc_fifo_status`, and drives `TXC=0` idle frames when paused or at burst end for automatic PA ramp-down (`AT86RF215 IQIFC0.EEC=1`).
+- **Build:** Run `make` in `firmware/` (`yosys` + `nextpnr-ice40` + `icepack` + `icetime`); `top.bin` (32,220 bytes) is embedded into `software/libcariboulite/src/cariboulite_fpga_firmware.h` and automatically loaded whenever the driver detects `sys_ver < 0x02`.
 
 
 

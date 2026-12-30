@@ -9,7 +9,7 @@ Settings for running Debian's `soapyremote-server` without root, for listed comp
 
 ## What it does not protect against
 - **It is no login.** Whoever has a listed address gets in. Give your computer a fixed address in the router. For a real login, use an SSH tunnel or a VPN.
-- **A listed computer can switch on the transmitter** (`CW=1`). The driver has no receive-only setting.
+- **A listed computer can switch on the transmitter** (both live I/Q `CW=0` and plain carrier `CW=1`). The driver has no receive-only setting.
 - Nothing is encrypted.
 
 ## Install

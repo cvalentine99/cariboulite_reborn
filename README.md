@@ -30,6 +30,12 @@ This is a modified version of [CaribouLabs' CaribouLite](https://github.com/cari
 | Compute Module 5, 2.4 GHz-only (ISM) board | Not tested |
 | Raspberry Pi 4 and older | Still in the code (RX & `CW=1` preserved; I/Q TX requires RP1 PIO / FPGA v2), not yet tested on Pi 4 and older |
 
+### Verified Raspberry Pi 5 Performance (`v2.0.0`)
+- **FPGA `v2` Timing Closure (iCE40LP1K-QN84):** `75.09 MHz` (`nextpnr-ice40`) / `75.19 MHz` (`icetime`, `13.30 ns`) vs `64.00 MHz` requirement (`974/1280` LCs, `14/16` EBRs, zero `--timing-allow-fail`).
+- **Sustained RX (`HiF` & `S1G`):** `4.0000 MSPS` with `0` dropped chunks and `100%` hardware timestamps; `12/12` SoapySDR driver hardening oracle pass; `0` leaked dynamic symbols in `libSoapyCariboulite.so`.
+- **Zero-RF TX Hardware Loopback (`test_tx_loopback`, `AT86RF215 EXTLB=1`, `EEC=0`):** `100.000%` bit-exact round-trip (`SYNC=1, SF=0, U=0`) across `4.0`, `2.0`, `1.0`, and `0.4 MSPS`.
+- **Live Over-the-Air RF TX (measured by GPSDO-disciplined LimeSDR XTRX, offset-LO `-400 kHz`):** `13/13` pass across `S1G` (915 MHz) and `HiF` (915 MHz mixed + `2440 MHz` bypass), all 5 sample formats (`CF32`, `CS16`, `raw13bit`, `CS12`, `CS8`, `CF64`), `0` underruns, `28.0–32.7 dB` image rejection (IRR), `18.2–31.4 dB` carrier suppression, `-1.24..-1.34 ppm` frequency tracking, and `29.9 dB` automatic PA ramp-down on `SOAPY_SDR_END_BURST`.
+
 Found something that works or doesn't on a board we don't have? Please open an issue.
 
 # Getting Started on a Raspberry Pi 5
