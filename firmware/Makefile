@@ -3,11 +3,10 @@ filename = top
 pcf_file = ./io.pcf
 
 top.bin:
-	yosys -p 'synth_ice40 -top top -json $(filename).json -blif $(filename).blif' -p 'ice40_opt' -p 'fsm_opt' $(filename).v
-
-	#nextpnr-ice40 --lp1k --package qn84 --json $(filename).json --pcf $(pcf_file) --asc $(filename).asc
-	nextpnr-ice40 --lp1k --package qn84 --json $(filename).json --pcf $(pcf_file) --asc $(filename).asc --parallel-refine --opt-timing --seed 16 --timing-allow-fail
+	yosys -p 'synth_ice40 -top top -abc2 -relut -dffe_min_ce_use 4 -json $(filename).json -blif $(filename).blif' $(filename).v
+	nextpnr-ice40 --lp1k --package qn84 --json $(filename).json --pcf $(pcf_file) --asc $(filename).asc --opt-timing --seed 2
 	icepack $(filename).asc $(filename).bin
+	icetime -d lp1k -P qn84 -m $(filename).asc
 
 build: top.bin
 	echo "Generating code blob"

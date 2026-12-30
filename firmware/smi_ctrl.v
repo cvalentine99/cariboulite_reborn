@@ -14,10 +14,12 @@ module smi_ctrl
     output              o_rx_fifo_pull,
     input [31:0]        i_rx_fifo_pulled_data,
     input               i_rx_fifo_empty,
-    
+
     output              o_tx_fifo_push,
-    output reg [31:0]   o_tx_fifo_pushed_data,
+    output reg [27:0]   o_tx_fifo_pushed_data,
     input               i_tx_fifo_full,
+    input               i_tx_fifo_almost_full,
+    input               i_tx_fifo_empty,
     output              o_tx_fifo_clock,
 
     // SMI INTERFACE
@@ -32,11 +34,11 @@ module smi_ctrl
 
     // TX CONDITIONAL
     output reg          o_cond_tx,
-    
-    output wire [1:0]   o_state);
+
+    output wire [1:0]   o_state
+);
 
     // ---------------------------------
-
     // MODULE SPECIFIC IOC LIST
     // ---------------------------------
     localparam
@@ -49,11 +51,14 @@ module smi_ctrl
     // MODULE SPECIFIC PARAMS
     // ---------------------------------
     localparam
-        module_version  = 8'b00000001;
+        module_version  = 8'b00000010;
 
     // ---------------------------------------
     // MODULE CONTROL
     // ---------------------------------------
+    reg r_channel;
+    reg r_dir;
+
     assign o_channel = r_channel;
     assign o_dir = r_dir;
     always @(posedge i_sys_clk or negedge i_rst_b)
@@ -69,16 +74,16 @@ module smi_ctrl
                 if (i_fetch_cmd == 1'b1) begin
                     case (i_ioc)
                         //----------------------------------------------
-                        ioc_module_version: o_data_out <= module_version; // Module Version
+                        ioc_module_version: o_data_out <= module_version;
 
                         //----------------------------------------------
                         ioc_fifo_status: begin
                             o_data_out[0] <= i_rx_fifo_empty;
                             o_data_out[1] <= i_tx_fifo_full;
                             o_data_out[2] <= r_channel;
-                            o_data_out[3] <= 1'b0;
+                            o_data_out[3] <= i_tx_fifo_empty;
                             o_data_out[4] <= r_dir;
-                            o_data_out[7:4] <= 3'b000;
+                            o_data_out[7:5] <= 3'b000;
                         end
                     endcase
                 end
@@ -106,12 +111,9 @@ module smi_ctrl
     // RX SIDE
     // ---------------------------------------
     reg [4:0] int_cnt_rx;
-    reg [7:0] r_smi_test_count;
     reg r_fifo_pull;
     reg r_fifo_pull_1;
-    wire w_fifo_pull_trigger;
-    reg r_channel;
-    reg r_dir;
+    reg r_fifo_pull_trigger;
     reg [31:0] r_fifo_pulled_data;
 
     wire soe_and_reset;
@@ -123,15 +125,15 @@ module smi_ctrl
     begin
         if (i_rst_b == 1'b0) begin
             int_cnt_rx <= 5'd0;
-            r_smi_test_count <= 8'h56;
+            r_fifo_pull_trigger <= 1'b0;
             r_fifo_pulled_data <= 32'h00000000;
         end else begin
             // trigger the fifo pulling on the second byte
-            w_fifo_pull_trigger <= (int_cnt_rx == 5'd8);
+            r_fifo_pull_trigger <= (int_cnt_rx == 5'd8);
 
             int_cnt_rx <= int_cnt_rx + 8;
             o_smi_data_out <= r_fifo_pulled_data[int_cnt_rx+7:int_cnt_rx];
-            
+
             // update the internal register as soon as we reach the fourth byte
             if (int_cnt_rx == 5'd24) begin
                 r_fifo_pulled_data <= i_rx_fifo_pulled_data;
@@ -145,7 +147,7 @@ module smi_ctrl
             r_fifo_pull <= 1'b0;
             r_fifo_pull_1 <= 1'b0;
         end else begin
-            r_fifo_pull <= w_fifo_pull_trigger;
+            r_fifo_pull <= r_fifo_pull_trigger;
             r_fifo_pull_1 <= r_fifo_pull;
         end
     end
@@ -153,118 +155,88 @@ module smi_ctrl
     // -----------------------------------------
     // TX SIDE
     // -----------------------------------------
+    // 4-byte framing from host (MSB=1 marks Byte 0 / SOF):
+    //   Byte 0: [1, TXC, CTX, I12, I11, I10, I9, I8]
+    //   Byte 1: [0, I7,  I6,  I5,  I4,  I3,  I2, I1]
+    //   Byte 2: [0, I0,  Q12, Q11, Q10, Q9,  Q8, Q7]
+    //   Byte 3: [0, Q6,  Q5,  Q4,  Q3,  Q2,  Q1, Q0]
+    // Assembled into AT86RF215 32-bit I/Q word:
+    //   [31:30]=2'b10, [29:17]=I[12:0], [16]=TXC, [15:14]=2'b01, [13:1]=Q[12:0], [0]=1'b0
     localparam
         tx_state_first  = 2'b00,
         tx_state_second = 2'b01,
         tx_state_third  = 2'b10,
         tx_state_fourth = 2'b11;
 
-    reg [12:0] int_cnt_tx;
-    reg [31:0] r_fifo_pushed_data;
-    reg [1:0] tx_reg_state;
-    reg modem_tx_ctrl;
-    reg cond_tx_ctrl;
-    reg r_fifo_push;
-    reg r_fifo_push_1;
-    wire w_fifo_push_trigger;
-    wire swe_and_reset;
-    
-    assign o_smi_write_req = !i_tx_fifo_full;
-    assign o_tx_fifo_push = !r_fifo_push_1 && r_fifo_push && !i_tx_fifo_full;
-    assign swe_and_reset = i_rst_b & i_smi_swe_srw;
+    reg [19:0] r_tx_stage;          // {I[12:0], TXC, Q[12:7]} = 20 bits
+    reg [1:0]  tx_reg_state;
+    reg        modem_tx_ctrl;
+    reg        cond_tx_ctrl;
+    reg        r_tx_push_toggle;
+    reg        r_tx_sync0;
+    reg        r_tx_sync1;
+    reg        r_tx_sync2;
+    wire       swe_and_reset;
+
+    assign o_smi_write_req = !i_tx_fifo_almost_full;
+    assign o_tx_fifo_push  = (r_tx_sync1 ^ r_tx_sync2) && !i_tx_fifo_full;
+    assign swe_and_reset   = i_rst_b & i_smi_swe_srw;
     assign o_tx_fifo_clock = i_sys_clk;
-    assign o_state = tx_reg_state;
+    assign o_state         = tx_reg_state;
 
     always @(negedge swe_and_reset)
     begin
         if (i_rst_b == 1'b0) begin
-            tx_reg_state <= tx_state_first;
-            w_fifo_push_trigger <= 1'b0;
-            r_fifo_pushed_data <= 32'h00000000;
-            modem_tx_ctrl <= 1'b0;
-            cond_tx_ctrl <= 1'b0;
-            
-            // DEBUG
-            int_cnt_tx <= 0;
-            // END_DEBUG
-
+            tx_reg_state          <= tx_state_first;
+            r_tx_push_toggle      <= 1'b0;
+            modem_tx_ctrl         <= 1'b0;
+            cond_tx_ctrl          <= 1'b0;
+            o_cond_tx             <= 1'b0;
+            r_tx_stage            <= 20'd0;
+            o_tx_fifo_pushed_data <= 28'd0;
+        end else if (i_smi_data_in[7] == 1'b1) begin
+            // Any byte with MSB=1 starts (or immediately resyncs) Byte 0
+            modem_tx_ctrl    <= i_smi_data_in[6];
+            cond_tx_ctrl     <= i_smi_data_in[5];
+            r_tx_stage[19:15]<= i_smi_data_in[4:0];    // I[12:8]
+            tx_reg_state     <= tx_state_second;
         end else begin
             case (tx_reg_state)
-                //----------------------------------------------
-                tx_state_first: 
-                begin
-                    if (i_smi_data_in[7] == 1'b1) begin
-                        r_fifo_pushed_data[31:30] <= 2'b10;
-                        modem_tx_ctrl <= i_smi_data_in[6];
-                        cond_tx_ctrl <= i_smi_data_in[5];
-                        r_fifo_pushed_data[29:25] <= i_smi_data_in[4:0];
-                        tx_reg_state <= tx_state_second;
-                        w_fifo_push_trigger <= 1'b0;
-                    end else begin
-                        // if from some reason we are in the first byte stage and we got
-                        // a byte without '1' on its MSB, that means that we are not synced
-                        // so push a "sync" word into the modem.
-                        cond_tx_ctrl <= 1'b0;
-                        modem_tx_ctrl <= 1'b0;
-                        o_tx_fifo_pushed_data <= 32'h00000000;
-                        w_fifo_push_trigger <= 1'b1;
-                    end
-                end
-                //----------------------------------------------
-                tx_state_second: 
-                begin
-                    if (i_smi_data_in[7] == 1'b0) begin
-                        r_fifo_pushed_data[24:18] <= i_smi_data_in[6:0];
-                        tx_reg_state <= tx_state_third;
-                    end else begin
-                        tx_reg_state <= tx_state_first;
-                    end
-                    w_fifo_push_trigger <= 1'b0;
-                end
-                //----------------------------------------------
-                tx_state_third: 
-                begin
-                    if (i_smi_data_in[7] == 1'b0) begin
-                        r_fifo_pushed_data[17] <= i_smi_data_in[6];
-                        r_fifo_pushed_data[16] <= modem_tx_ctrl;
-                        r_fifo_pushed_data[15:14] <= 2'b01;
-                        r_fifo_pushed_data[13:8] <= i_smi_data_in[5:0];
-                        tx_reg_state <= tx_state_fourth;
-                    end else begin
-                        tx_reg_state <= tx_state_first;
-                    end
-                    w_fifo_push_trigger <= 1'b0;
-                end
-                //----------------------------------------------
-                tx_state_fourth: 
-                begin
-                    if (i_smi_data_in[7] == 1'b0) begin
-                        o_tx_fifo_pushed_data <= {r_fifo_pushed_data[31:8], i_smi_data_in[6:0], 1'b0};
-
-                        //o_tx_fifo_pushed_data <= {i_smi_data_in[6:0], 1'b0, r_fifo_pushed_data[15:8], r_fifo_pushed_data[23:16], r_fifo_pushed_data[31:24]};
-                        o_tx_fifo_pushed_data <= {2'b10, int_cnt_tx, 1'b1, 2'b01, 13'h3F, 1'b0};
-                        int_cnt_tx <= int_cnt_tx + 512;
-                        
-                        w_fifo_push_trigger <= 1'b1;
-                        o_cond_tx <= cond_tx_ctrl;
-                    end else begin
-                        o_tx_fifo_pushed_data <= 32'h00000000;
-                        w_fifo_push_trigger <= 1'b0;
-                    end
+                tx_state_first: begin
                     tx_reg_state <= tx_state_first;
+                end
+                tx_state_second: begin
+                    r_tx_stage[14:8] <= i_smi_data_in[6:0]; // I[7:1]
+                    tx_reg_state     <= tx_state_third;
+                end
+                tx_state_third: begin
+                    r_tx_stage[7]   <= i_smi_data_in[6];    // I[0]
+                    r_tx_stage[6]   <= modem_tx_ctrl;       // TXC
+                    r_tx_stage[5:0] <= i_smi_data_in[5:0];  // Q[12:7]
+                    tx_reg_state    <= tx_state_fourth;
+                end
+                tx_state_fourth: begin
+                    // Packed 28-bit payload: {I[12:0], TXC, Q[12:0], 1'b0}
+                    o_tx_fifo_pushed_data <= {r_tx_stage, i_smi_data_in[6:0], 1'b0};
+                    r_tx_push_toggle      <= ~r_tx_push_toggle;
+                    o_cond_tx             <= cond_tx_ctrl;
+                    tx_reg_state          <= tx_state_first;
                 end
             endcase
         end
     end
-    
+
+    // 2-FF synchronizer + toggle edge detector into i_sys_clk domain
     always @(posedge i_sys_clk)
     begin
         if (i_rst_b == 1'b0) begin
-            r_fifo_push <= 1'b0;
-            r_fifo_push_1 <= 1'b0;
+            r_tx_sync0 <= 1'b0;
+            r_tx_sync1 <= 1'b0;
+            r_tx_sync2 <= 1'b0;
         end else begin
-            r_fifo_push <= w_fifo_push_trigger;
-            r_fifo_push_1 <= r_fifo_push;
+            r_tx_sync0 <= r_tx_push_toggle;
+            r_tx_sync1 <= r_tx_sync0;
+            r_tx_sync2 <= r_tx_sync1;
         end
     end
 

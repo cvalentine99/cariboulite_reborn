@@ -24,106 +24,94 @@ module lvds_tx (
     localparam lb_frame =   32'b10000100_00000011_01110000_01001000;
     
     // Internal Registers
-    reg [3:0] r_sync_count;
-    wire frame_pull_clock;
-    wire frame_assign_clock;
-    reg r_state;
-    reg [3:0] r_phase_count;
-    reg [31:0] r_fifo_data;
-    reg r_pulled;
-    reg r_schedule_zero_frame;
+    reg [3:0]  r_sync_count;
+    reg        r_state;
+    reg [3:0]  r_phase_count;
+    reg [31:0] r_shift;
+    reg        r_pulled;
+    reg        r_have_sample;
 
     // Initial conditions
     initial begin
         r_phase_count = 4'd15;
-        r_fifo_data <= zero_frame;
+        r_shift       = zero_frame;
+        r_pulled      = 1'b0;
+        r_have_sample = 1'b0;
+        r_state       = tx_state_sync;
+        r_sync_count  = sync_duration_frames;
     end
 
     assign o_fifo_read_clk = i_ddr_clk;
-    assign o_tx_state_bit = r_state;
+    assign o_tx_state_bit  = r_state;
     assign o_sync_state_bit = 1'b0;
-    assign o_fifo_pull = r_pulled;
+    assign o_fifo_pull     = r_pulled;
 
-    // SHIFT REGISTER
+    // Full-cycle synchronous pipeline on posedge i_ddr_clk (tx_fifo also reads on posedge i_ddr_clk):
+    //   r_phase_count == 2: assert r_pulled if TX active & !i_fifo_empty
+    //   r_phase_count == 1: tx_fifo latches rd_data_o on this posedge; clear r_pulled
+    //   r_phase_count == 0: output last 2 bits of current frame & load next 32-bit frame into r_shift
+    //   r_phase_count == 15..1: shift out 2 bits MSB-first per clock (no 32:2 mux)
     always @(posedge i_ddr_clk) begin
         if (i_rst_b == 1'b0) begin
             r_phase_count <= 4'd15;
+            o_ddr_data    <= 2'b00;
+            r_shift       <= zero_frame;
+            r_state       <= tx_state_sync;
+            r_sync_count  <= sync_duration_frames;
+            r_pulled      <= 1'b0;
+            r_have_sample <= 1'b0;
         end else begin
-            o_ddr_data[1:0] <= r_fifo_data[2*r_phase_count+1 : 2*r_phase_count];
-            r_phase_count <= r_phase_count - 1;
-        end
-    end
+            o_ddr_data    <= r_shift[31:30];
+            r_phase_count <= r_phase_count - 4'd1;
+            r_pulled      <= 1'b0;
 
-    // SYNC AND MANAGEMENT
-    always @(posedge i_ddr_clk) 
-    begin
-        if (i_rst_b == 1'b0) begin
-            r_state <= tx_state_sync;
-            r_pulled <= 1'b0;
-            r_fifo_data <= zero_frame;
-            r_sync_count <= sync_duration_frames;
-            r_schedule_zero_frame <= 1'b0;
-        end else begin
-            case (r_state)
-                //----------------------------------------------
-                tx_state_sync: 
-                begin                
-                    if (r_phase_count == 4'd0) begin
-                        if (r_schedule_zero_frame) begin
-                            r_fifo_data <= zero_frame;
-                            r_schedule_zero_frame <= 1'b0;
-                        end
-                    end else if (r_phase_count == 4'd1) begin
-                        if (r_sync_count == 4'd0) begin
-                            if (i_debug_lb && !i_tx_state) begin
-                                r_fifo_data <= lb_frame;
-                                r_state <= tx_state_sync;
-                            end else if (!i_debug_lb && i_tx_state) begin
-                                r_pulled <= !i_fifo_empty;
-                                r_state <= tx_state_tx;
-                            end else begin
-                                r_sync_count <= sync_duration_frames;
-                                r_state <= tx_state_sync;
-                                r_fifo_data <= zero_frame;
-                            end
-                        end else begin
-                            r_sync_count <= r_sync_count - 1;
-                            r_schedule_zero_frame <= 1'b1;
-                            //r_fifo_data <= zero_frame;
-                            r_state <= tx_state_sync;
-                        end
-                    end
-                end
-
-                //----------------------------------------------
-                tx_state_tx: 
-                begin
-                    if (i_debug_lb || !i_tx_state) begin
-                        r_state <= tx_state_sync;
+            if (r_phase_count == 4'd2) begin
+                if (i_debug_lb || !i_tx_state) begin
+                    r_have_sample <= 1'b0;
+                    if (r_state == tx_state_tx) begin
+                        r_state      <= tx_state_sync;
                         r_sync_count <= sync_duration_frames;
-                        r_pulled <= 1'b0;
-                    end else if (r_phase_count == 4'd1) begin
-                        r_pulled <= !i_fifo_empty;
+                    end
+                end else if (r_state == tx_state_tx || r_sync_count == 4'd0) begin
+                    if (!i_fifo_empty) begin
+                        r_pulled      <= 1'b1;
+                        r_have_sample <= 1'b1;
+                        r_state       <= tx_state_tx;
+                    end else begin
+                        r_have_sample <= 1'b0;
+                    end
+                end else begin
+                    r_have_sample <= 1'b0;
+                end
+                r_shift <= {r_shift[29:0], 2'b00};
+            end else if (r_phase_count == 4'd0) begin
+                r_have_sample <= 1'b0;
+                if (r_have_sample) begin
+                    r_shift <= i_fifo_data;
+                    if (i_sample_gap != 4'd0) begin
+                        r_sync_count <= i_sample_gap;
+                        r_state      <= tx_state_sync;
+                    end else begin
                         r_state <= tx_state_tx;
-                    end else if (r_phase_count == 4'd0) begin
-                        if (r_pulled == 1'b0) begin
-                            r_sync_count <= sync_duration_frames;
-                            r_fifo_data <= zero_frame;
-                            r_state <= tx_state_sync;
-                        end else begin
-                            r_fifo_data <= i_fifo_data;
-                            if (i_sample_gap > 0) begin
-                                r_sync_count <= i_sample_gap;
-                                r_state <= tx_state_sync;
-                            end else begin
-                                r_state <= tx_state_tx;
-                            end
-                        end
-                    
-                        r_pulled <= 1'b0;
+                    end
+                end else if (i_debug_lb && !i_tx_state && r_sync_count == 4'd0) begin
+                    r_shift <= lb_frame;
+                    r_state <= tx_state_sync;
+                end else begin
+                    r_shift <= zero_frame;
+                    if (r_state == tx_state_tx) begin
+                        // Underrun or aborted TX: re-sync before resuming
+                        r_sync_count <= sync_duration_frames;
+                        r_state      <= tx_state_sync;
+                    end else if (r_sync_count != 4'd0) begin
+                        r_sync_count <= r_sync_count - 4'd1;
+                    end else if (!i_debug_lb && !i_tx_state) begin
+                        r_sync_count <= sync_duration_frames;
                     end
                 end
-            endcase
+            end else begin
+                r_shift <= {r_shift[29:0], 2'b00};
+            end
         end
     end
 endmodule

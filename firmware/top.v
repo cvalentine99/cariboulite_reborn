@@ -222,12 +222,14 @@ module top (
   //=========================================================================
   // CLOCK AND DATA-FLOW
   //=========================================================================
+  // Keep w_clock_sys running during i_rst_b == 0 so synchronous resets
+  // (rx_fifo/tx_fifo/smi_ctrl) always receive clock edges during soft reset.
   always @(posedge i_glob_clock) begin
-    if (i_rst_b == 1'b0) begin
-      r_counter <= 1'b0;
-    end else begin
-      r_counter <= !r_counter;
+    r_counter <= !r_counter;
+  end
 
+  always @(posedge i_glob_clock) begin
+    if (i_rst_b == 1'b1) begin
       case (w_cs)
         4'b0001: r_tx_data <= w_tx_data_sys;
         4'b0010: r_tx_data <= w_tx_data_io;
@@ -396,22 +398,28 @@ module top (
   wire w_rx_fifo_full;
   wire w_rx_fifo_empty;
 
-  complex_fifo  #(
-      .ADDR_WIDTH(10),   // 1024 samples
-      .DATA_WIDTH(16),  // 2x16 for I and Q 
+  wire [27:0] w_rx_fifo_in_packed = {w_rx_fifo_data[29:16], w_rx_fifo_data[13:0]};
+  wire [27:0] w_rx_fifo_out_packed;
+  assign w_rx_fifo_pulled_data = {2'b10, w_rx_fifo_out_packed[27:14], 2'b01, w_rx_fifo_out_packed[13:0]};
+
+  complex_fifo #(
+      .ADDR_WIDTH(10),  // 1024 samples (7 EBRs in 1024x4 mode)
+      .WORD_WIDTH(28),  // I[12:0], I_LSB, Q[12:0], sync (sync headers 10/01 are constant)
+      .USE_ALMOST_FULL(0)
   ) rx_fifo (
       .wr_rst_b_i(i_rst_b),
       .wr_clk_i(w_rx_fifo_write_clk),
       .wr_en_i(w_rx_fifo_push),
-      .wr_data_i(w_rx_fifo_data),
+      .wr_data_i(w_rx_fifo_in_packed),
 
       .rd_rst_b_i(i_rst_b),
       .rd_clk_i(w_clock_sys),
       .rd_en_i(w_rx_fifo_pull),
-      .rd_data_o(w_rx_fifo_pulled_data),
+      .rd_data_o(w_rx_fifo_out_packed),
 
       .full_o(w_rx_fifo_full),
-      .empty_o(w_rx_fifo_empty),
+      .almost_full_o(),
+      .empty_o(w_rx_fifo_empty)
   );
   
   //=========================================================================
@@ -449,19 +457,24 @@ module top (
   //assign io_pmod[7] = w_tx_fifo_pull;
 
   //assign io_pmod[7:0] = w_smi_data_input;
-  assign o_smi_write_req = i_smi_swe_srw;
+  assign o_smi_write_req = w_smi_write_req;
 
   wire w_tx_fifo_full;
+  wire w_tx_fifo_almost_full;
   wire w_tx_fifo_empty;
   wire w_tx_fifo_read_clk;
   wire w_tx_fifo_push;
-  wire [31:0] w_tx_fifo_data;
+  wire [27:0] w_tx_fifo_data;
   wire w_tx_fifo_pull;
   wire [31:0] w_tx_fifo_pulled_data;
-  
+
+  wire [27:0] w_tx_fifo_out_packed;
+  assign w_tx_fifo_pulled_data = {2'b10, w_tx_fifo_out_packed[27:14], 2'b01, w_tx_fifo_out_packed[13:0]};
+
   complex_fifo #(
-      .ADDR_WIDTH(10),  // 1024 samples
-      .DATA_WIDTH(16),  // 2x16 for I and Q 
+      .ADDR_WIDTH(10),  // 1024 samples (256 us @ 4 MSPS, 7 EBRs in 1024x4 mode)
+      .WORD_WIDTH(28),  // I[12:0], TXC, Q[12:0], 0 (sync headers 10/01 are constant)
+      .USE_ALMOST_FULL(1)
   ) tx_fifo (
       // smi clock is writing
       .wr_rst_b_i(i_rst_b),
@@ -469,13 +482,14 @@ module top (
       .wr_en_i(w_tx_fifo_push),
       .wr_data_i(w_tx_fifo_data),
       .full_o(w_tx_fifo_full),
-	  
-      // lvds clock is pulling (reading)
+      .almost_full_o(w_tx_fifo_almost_full),
+
+      // lvds clock is pulling (reading) - positive edge matches lvds_tx full-cycle pipeline
       .rd_rst_b_i(i_rst_b),
-      .rd_clk_i(~lvds_clock_buf),
+      .rd_clk_i(lvds_clock_buf),
       .rd_en_i(w_tx_fifo_pull),
-      .rd_data_o(w_tx_fifo_pulled_data),
-      .empty_o(w_tx_fifo_empty),
+      .rd_data_o(w_tx_fifo_out_packed),
+      .empty_o(w_tx_fifo_empty)
   );
 
   wire channel;
@@ -495,11 +509,13 @@ module top (
       .o_rx_fifo_pull(w_rx_fifo_pull),
       .i_rx_fifo_pulled_data(w_rx_fifo_pulled_data),
       .i_rx_fifo_empty(w_rx_fifo_empty),
-      
+
       // FIFO TX
       .o_tx_fifo_push(w_tx_fifo_push),
       .o_tx_fifo_pushed_data(w_tx_fifo_data),
       .i_tx_fifo_full(w_tx_fifo_full),
+      .i_tx_fifo_almost_full(w_tx_fifo_almost_full),
+      .i_tx_fifo_empty(w_tx_fifo_empty),
       .o_tx_fifo_clock(/*w_tx_fifo_clock*/),
 
       .i_smi_soe_se(i_smi_soe_se),
