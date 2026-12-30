@@ -35,7 +35,8 @@ int caribou_smi_set_driver_streaming_state(caribou_smi_st* dev, smi_stream_state
         if (state == smi_stream_idle) res = caribou_smi_rp1_stop(dev->rp1);
         else if (state == smi_stream_rx_channel_0) res = caribou_smi_rp1_start(dev->rp1, 0);
         else if (state == smi_stream_rx_channel_1) res = caribou_smi_rp1_start(dev->rp1, 1);
-        else ZF_LOGE("transmitting is not supported on this board");
+        else if (state == smi_stream_tx_channel) res = caribou_smi_rp1_start_tx(dev->rp1, 0);
+        else ZF_LOGE("unknown streaming state (%d)", state);
         if (res == 0) dev->state = state;
         return res;
     }
@@ -445,6 +446,8 @@ static int caribou_smi_timeout_write(caribou_smi_st* dev,
                             size_t len,
                             uint32_t timeout_num_millisec)
 {
+    if (dev->rp1) return caribou_smi_rp1_write(dev->rp1, buffer, len, timeout_num_millisec);
+
     int res = caribou_smi_poll(dev, timeout_num_millisec, smi_stream_dir_smi_to_device);
 
     if (res < 0)
@@ -746,80 +749,135 @@ int caribou_smi_read(caribou_smi_st* dev, caribou_smi_channel_en channel,
 #define SMI_TX_SAMPLE_MODEM_TX_CTRL     (1<<1)
 #define SMI_TX_SAMPLE_COND_TX_CTRL      (1<<0)
 //=========================================================================
-static void caribou_smi_generate_data(caribou_smi_st* dev, uint8_t* data, size_t data_length, caribou_smi_sample_complex_int16* sample_offset)
+static void caribou_smi_generate_data(caribou_smi_st* dev,
+                                      caribou_smi_channel_en channel,
+                                      uint8_t* data,
+                                      size_t data_length,
+                                      const caribou_smi_sample_complex_int16* sample_offset)
 {
-    caribou_smi_sample_complex_int16* cmplx_vec = sample_offset;  
-    uint32_t *samples = (uint32_t*)(data);
-    
-    // Sample Structure
+    // Sample Structure (Byte 0 transmitted first on SMI/PIO bus):
     // [                 BYTE 0      ] [           BYTE 1     ] [           BYTE 2        ] [          BYTE 3      ]
     // [SOF TXC CTX I12 I11 I10 I9 I8] [0 I7 I6 I5 I4 I3 I2 I1] [0 I0 Q12 Q11 Q10 Q9 Q8 Q7] [0 Q6 Q5 Q4 Q3 Q2 Q1 Q0]
-	//   1  0/1 0/1
-    
-    for (unsigned int i = 0; i < (data_length / CARIBOU_SMI_BYTES_PER_SAMPLE); i++)
-    {                    
-        int32_t ii = 0xFFFF; //cmplx_vec[i].i;
-        int32_t qq = 0; //cmplx_vec[i].q;
-        ii &= 0x1FFF;
-        qq &= 0x1FFF;
-		
-        uint32_t s = SMI_TX_SAMPLE_SOF | SMI_TX_SAMPLE_MODEM_TX_CTRL | SMI_TX_SAMPLE_COND_TX_CTRL; s <<= 5;
-        s |= (ii >> 8) & 0x1F; s <<= 8;
-        s |= (ii >> 1) & 0x7F; s <<= 2;
-        s |= (ii & 0x1); s <<= 6;
-        s |= (qq >> 7) & 0x3F; s <<= 8;
-        s |= (qq & 0x7F);
-		
-		//if (i < 2) printf("0x%08X\n", s);
-		
-        samples[i] = __builtin_bswap32(s);
-        //samples[i] = s;
+    //   1   1   0
+    bool swap_iq = (channel == caribou_smi_channel_2400) && dev->invert_iq;
+    size_t count = data_length / CARIBOU_SMI_BYTES_PER_SAMPLE;
+
+    for (size_t i = 0; i < count; i++)
+    {
+        int32_t ii = swap_iq ? sample_offset[i].q : sample_offset[i].i;
+        int32_t qq = swap_iq ? sample_offset[i].i : sample_offset[i].q;
+        if (ii > 4095) ii = 4095;
+        else if (ii < -4096) ii = -4096;
+        if (qq > 4095) qq = 4095;
+        else if (qq < -4096) qq = -4096;
+
+        uint32_t ui = (uint32_t)(ii & 0x1FFF);
+        uint32_t uq = (uint32_t)(qq & 0x1FFF);
+
+        uint8_t *dst = data + i * CARIBOU_SMI_BYTES_PER_SAMPLE;
+        dst[0] = (uint8_t)(0xC0u | ((ui >> 8) & 0x1Fu)); // SOF=1, TXC=1, CTX=0, I[12:8]
+        dst[1] = (uint8_t)((ui >> 1) & 0x7Fu);           // 0, I[7:1]
+        dst[2] = (uint8_t)(((ui & 0x01u) << 6) | ((uq >> 7) & 0x3Fu)); // 0, I[0], Q[12:7]
+        dst[3] = (uint8_t)(uq & 0x7Fu);                  // 0, Q[6:0]
     }
+}
+
+//=========================================================================
+int caribou_smi_write_timeout(caribou_smi_st* dev, caribou_smi_channel_en channel,
+                              const caribou_smi_sample_complex_int16* samples,
+                              size_t length_samples,
+                              int timeout_ms)
+{
+    if (dev == NULL || !dev->initialized || samples == NULL) return -1;
+    if (length_samples == 0) return 0;
+
+    size_t left_to_write = length_samples * CARIBOU_SMI_BYTES_PER_SAMPLE;   // in bytes
+    size_t written_so_far = 0;                                              // in samples
+    struct timespec start_ts;
+    if (timeout_ms >= 0) clock_gettime(CLOCK_MONOTONIC, &start_ts);
+
+    // Only transition into TX state if not already streaming TX (never restart PIO mid-stream!)
+    if (dev->state != smi_stream_tx_channel)
+    {
+        if (caribou_smi_set_driver_streaming_state(dev, smi_stream_tx_channel) != 0)
+        {
+            ZF_LOGE("caribou_smi_set_driver_streaming_state -> Failed");
+            return -1;
+        }
+    }
+
+    while (left_to_write)
+    {
+        const caribou_smi_sample_complex_int16* sample_offset = samples + written_so_far;
+        size_t current_write_len = (left_to_write > dev->native_batch_len) ? dev->native_batch_len : left_to_write;
+        current_write_len &= ~(size_t)(CARIBOU_SMI_BYTES_PER_SAMPLE - 1);
+        if (!current_write_len) break;
+
+        uint32_t to_millisec;
+        if (timeout_ms < 0)
+        {
+            uint32_t rate = dev->sample_rate ? dev->sample_rate : CARIBOU_SMI_SAMPLE_RATE;
+            uint32_t calc = (uint32_t)((2ULL * (current_write_len / CARIBOU_SMI_BYTES_PER_SAMPLE) * 1000ULL) / rate);
+            to_millisec = (calc < 20) ? 20 : calc;
+        }
+        else
+        {
+            struct timespec now_ts;
+            clock_gettime(CLOCK_MONOTONIC, &now_ts);
+            int64_t elapsed_ms = (int64_t)(now_ts.tv_sec - start_ts.tv_sec) * 1000 +
+                                 (int64_t)(now_ts.tv_nsec - start_ts.tv_nsec) / 1000000;
+            if (elapsed_ms >= timeout_ms)
+            {
+                if (written_so_far > 0 || timeout_ms > 0) break;
+                to_millisec = 0;
+            }
+            else
+            {
+                to_millisec = (uint32_t)(timeout_ms - elapsed_ms);
+            }
+        }
+
+        caribou_smi_generate_data(dev, channel, dev->write_temp_buffer, current_write_len, sample_offset);
+
+        int ret = caribou_smi_timeout_write(dev, dev->write_temp_buffer, current_write_len, to_millisec);
+        if (ret < 0)
+        {
+            return (written_so_far > 0) ? (int)written_so_far : -1;
+        }
+        else if (ret == 0)
+        {
+            break;
+        }
+
+        written_so_far += (size_t)ret / CARIBOU_SMI_BYTES_PER_SAMPLE;
+        left_to_write -= (size_t)ret;
+        if (timeout_ms == 0) break;
+    }
+
+    return (int)written_so_far;
 }
 
 //=========================================================================
 int caribou_smi_write(caribou_smi_st* dev, caribou_smi_channel_en channel,
                         caribou_smi_sample_complex_int16* samples, size_t length_samples)
 {
-    size_t left_to_write = length_samples * CARIBOU_SMI_BYTES_PER_SAMPLE;   // in bytes
-    size_t written_so_far = 0;                                      // in samples
-    uint32_t to_millisec = (2 * length_samples * 1000) / CARIBOU_SMI_SAMPLE_RATE;
-    if (to_millisec < 2) to_millisec = 2;
+    return caribou_smi_write_timeout(dev, channel, samples, length_samples, -1);
+}
 
-    smi_stream_state_en state = smi_stream_tx_channel;
+//=========================================================================
+int caribou_smi_end_tx_burst(caribou_smi_st* dev, uint32_t drain_timeout_ms)
+{
+    if (dev == NULL || !dev->initialized) return -1;
+    if (dev->rp1) return caribou_smi_rp1_end_tx_burst(dev->rp1, drain_timeout_ms);
+    return 0;
+}
 
-    // apply the state
-    if (caribou_smi_set_driver_streaming_state(dev, state) != 0)
-    {
-		ZF_LOGE("caribou_smi_set_driver_streaming_state -> Failed");
-        return -1;
-    }
-
-    while (left_to_write)
-    {
-        // prepare the buffer
-        caribou_smi_sample_complex_int16* sample_offset = samples + written_so_far;
-        size_t current_write_len = (left_to_write > dev->native_batch_len) ? dev->native_batch_len : left_to_write;
-		
-        // make sure the written bytes length is a whole sample multiplication
-        // if the number of remaining bytes is smaller than sample size -> finish;
-        current_write_len &= 0xFFFFFFFC;
-        if (!current_write_len) break;
-
-        caribou_smi_generate_data(dev, dev->write_temp_buffer, current_write_len, sample_offset);
-
-        int ret = caribou_smi_timeout_write(dev, dev->write_temp_buffer, current_write_len, to_millisec);
-        if (ret < 0)
-        {
-            return -1;
-        }
-        else if (ret == 0) break;
-
-        written_so_far += current_write_len / CARIBOU_SMI_BYTES_PER_SAMPLE;
-        left_to_write -= ret;
-    }
-
-    return written_so_far;
+//=========================================================================
+int caribou_smi_get_tx_underruns(caribou_smi_st* dev)
+{
+    if (dev == NULL || !dev->initialized) return 0;
+    if (dev->rp1) return (int)caribou_smi_rp1_get_tx_underruns(dev->rp1);
+    return 0;
 }
 
 //=========================================================================

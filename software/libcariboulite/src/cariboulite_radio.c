@@ -595,6 +595,10 @@ int cariboulite_radio_set_tx_samp_cutoff(cariboulite_radio_state_st* radio,
     }
     
     caribou_fpga_set_sys_ctrl_tx_sample_gap (&radio->sys->fpga, sample_gap);
+    if (radio->channel_direction == cariboulite_channel_dir_tx)
+    {
+        caribou_smi_set_sample_rate(&radio->sys->smi, (uint32_t)sample_rate_to_flt(tx_sample_rate));
+    }
     return 0;
 }
 
@@ -1090,19 +1094,100 @@ int cariboulite_radio_get_frequency(cariboulite_radio_state_st* radio,
 }
 
 //=========================================================================
+static uint8_t cariboulite_radio_tx_sample_gap_for_rate(cariboulite_radio_sample_rate_en fs)
+{
+    switch (fs)
+    {
+        case cariboulite_radio_rx_sample_rate_4000khz: return 0;
+        case cariboulite_radio_rx_sample_rate_2000khz: return 1;
+        case cariboulite_radio_rx_sample_rate_1333khz: return 2;
+        case cariboulite_radio_rx_sample_rate_1000khz: return 3;
+        case cariboulite_radio_rx_sample_rate_800khz:  return 4;
+        case cariboulite_radio_rx_sample_rate_666khz:  return 5;
+        case cariboulite_radio_rx_sample_rate_500khz:  return 7;
+        case cariboulite_radio_rx_sample_rate_400khz:  return 9;
+        default:                                       return 0;
+    }
+}
+
+//=========================================================================
+static void cariboulite_radio_apply_rffe_mode(cariboulite_radio_state_st* radio)
+{
+    if (radio->type != cariboulite_channel_hif ||
+        radio->sys->board_info.numeric_product_id != system_type_cariboulite_full)
+    {
+        return;
+    }
+
+    double f_rf = radio->actual_rf_frequency;
+    if (f_rf < CARIBOULITE_6G_MIN || f_rf >= CARIBOULITE_6G_MAX)
+    {
+        return;
+    }
+
+    cariboulite_conversion_dir_en conv = conversion_dir_none;
+    if (f_rf < CARIBOULITE_2G4_MIN)
+    {
+        conv = conversion_dir_up;
+        caribou_smi_invert_iq(&radio->sys->smi, true);
+    }
+    else if (f_rf < CARIBOULITE_2G4_MAX)
+    {
+        conv = conversion_dir_none;
+        caribou_smi_invert_iq(&radio->sys->smi, false);
+    }
+    else
+    {
+        conv = conversion_dir_down;
+        caribou_smi_invert_iq(&radio->sys->smi, false);
+    }
+
+    switch (conv)
+    {
+        case conversion_dir_up:
+            if (radio->channel_direction == cariboulite_channel_dir_rx)
+                caribou_fpga_set_io_ctrl_mode(&radio->sys->fpga, 0, caribou_fpga_io_ctrl_rfm_rx_lowpass);
+            else
+                caribou_fpga_set_io_ctrl_mode(&radio->sys->fpga, 0, caribou_fpga_io_ctrl_rfm_tx_lowpass);
+            break;
+        case conversion_dir_none:
+            caribou_fpga_set_io_ctrl_mode(&radio->sys->fpga, 0, caribou_fpga_io_ctrl_rfm_bypass);
+            break;
+        case conversion_dir_down:
+            if (radio->channel_direction == cariboulite_channel_dir_rx)
+                caribou_fpga_set_io_ctrl_mode(&radio->sys->fpga, 0, caribou_fpga_io_ctrl_rfm_rx_hipass);
+            else
+                caribou_fpga_set_io_ctrl_mode(&radio->sys->fpga, 0, caribou_fpga_io_ctrl_rfm_tx_hipass);
+            break;
+        default:
+            break;
+    }
+}
+
+//=========================================================================
+bool cariboulite_radio_tx_iq_supported(cariboulite_radio_state_st* radio)
+{
+    if (radio == NULL || radio->sys == NULL) return false;
+    return (radio->sys->smi.rp1 != NULL) &&
+           (radio->sys->fpga.versions.sys_ver >= CARIBOU_FPGA_MIN_SYS_VER);
+}
+
+//=========================================================================
 int cariboulite_radio_activate_channel(cariboulite_radio_state_st* radio,
                                         cariboulite_channel_dir_en dir,
                                         bool activate)
 {  
     int ret = 0;
     sys_st *sys = radio->sys;
+    bool iq_tx_req = activate && dir == cariboulite_channel_dir_tx && !radio->cw_output &&
+                     !(radio->lo_output && radio->type == cariboulite_channel_hif &&
+                       sys->board_info.numeric_product_id == system_type_cariboulite_full);
 
-    // Refuse before anything is touched
-    if (activate && dir == cariboulite_channel_dir_tx && !radio->cw_output &&
-        !(radio->lo_output && radio->type == cariboulite_channel_hif &&
-          sys->board_info.numeric_product_id == system_type_cariboulite_full))
+    // Refuse before anything is touched if I/Q TX is not available on this board/gateware
+    if (iq_tx_req && !cariboulite_radio_tx_iq_supported(radio))
     {
-        ZF_LOGE("Sending I/Q samples is not supported, only a CW carrier is");
+        ZF_LOGE("Sending I/Q samples requires Raspberry Pi 5 (RP1 PIO) and FPGA gateware v%u+",
+                CARIBOU_FPGA_MIN_SYS_VER);
         // a CW that was on until now ends here
         if (radio->active && radio->channel_direction == cariboulite_channel_dir_tx)
         {
@@ -1117,6 +1202,11 @@ int cariboulite_radio_activate_channel(cariboulite_radio_state_st* radio,
         return CARIBOULITE_RADIO_ERR_BUSY;
     }
 
+    bool was_iq_tx = radio->active &&
+                     radio->channel_direction == cariboulite_channel_dir_tx &&
+                     !radio->cw_output && !radio->lo_output &&
+                     (sys->stream_owner == radio);
+
     radio->channel_direction = dir;
     radio->active = false;
     radio->reactivate = false;
@@ -1124,8 +1214,26 @@ int cariboulite_radio_activate_channel(cariboulite_radio_state_st* radio,
 	int cal_i, cal_q;
     ZF_LOGD("Activating channel %d, dir = %s, activate = %d", radio->type, radio->channel_direction==cariboulite_channel_dir_rx?"RX":"TX", activate);
 
-    // then deactivate the modem's stream
+    // If shutting down an active I/Q TX stream, emit trailing TXC=0 frames to ramp down the PA
+    // cleanly before cutting the SMI/PIO stream and forcing TRXOFF.
+    if (was_iq_tx)
+    {
+        caribou_smi_end_tx_burst(&sys->smi, 150);
+        for (int wait_it = 0; wait_it < 25; wait_it++)
+        {
+            caribou_fpga_smi_fifo_status_st fstat = {0};
+            if (caribou_fpga_get_smi_ctrl_fifo_status(&sys->fpga, &fstat) == 0 && fstat.tx_fifo_empty)
+            {
+                break;
+            }
+            usleep(200);
+        }
+    }
+
+    // then deactivate the modem's stream and clear any latched CW DAC override
     cariboulite_radio_set_modem_state(radio, cariboulite_radio_state_cmd_trx_off);
+    at86rf215_radio_set_tx_dac_input_iq(&sys->modem, GET_MODEM_CH(radio->type), 0, 0x3F, 0, 0x3F);
+
     // the sample stream is shared, leave it alone when the other channel has it
     if (sys->stream_owner == NULL || sys->stream_owner == radio)
     {
@@ -1136,6 +1244,13 @@ int cariboulite_radio_activate_channel(cariboulite_radio_state_st* radio,
     // DEACTIVATION
     if (!activate) 
     {
+        if (radio->type == cariboulite_channel_hif &&
+            sys->board_info.numeric_product_id == system_type_cariboulite_full &&
+            dir == cariboulite_channel_dir_tx)
+        {
+            rffc507x_output_lo(&sys->mixer, 0);
+            caribou_fpga_set_io_ctrl_mode(&sys->fpga, 0, caribou_fpga_io_ctrl_rfm_low_power);
+        }
         return ret;
     }
     
@@ -1166,6 +1281,8 @@ int cariboulite_radio_activate_channel(cariboulite_radio_state_st* radio,
     // RX on both channels looks the same
     if (radio->channel_direction == cariboulite_channel_dir_rx)
     {
+        cariboulite_radio_apply_rffe_mode(radio);
+
         at86rf215_iq_interface_config_st modem_iq_config = {
             .loopback_enable = radio->tx_loopback_anabled,
             .drv_strength = at86rf215_iq_drive_current_4ma,
@@ -1217,15 +1334,18 @@ int cariboulite_radio_activate_channel(cariboulite_radio_state_st* radio,
 	//===========================================================
     else if (radio->channel_direction == cariboulite_channel_dir_tx)
     {
+        cariboulite_radio_apply_rffe_mode(radio);
+
+        bool use_eec = !radio->cw_output && !radio->lo_output && !radio->tx_loopback_anabled;
         at86rf215_iq_interface_config_st modem_iq_config = 
         {
             .loopback_enable = radio->tx_loopback_anabled,
             .drv_strength = at86rf215_iq_drive_current_4ma,
             .common_mode_voltage = at86rf215_iq_common_mode_v_ieee1596_1v2,
-            .tx_control_with_iq_if = !radio->cw_output,
-            .radio09_mode = at86rf215_iq_if_mode,
-            .radio24_mode = at86rf215_iq_if_mode,
-            .clock_skew = at86rf215_iq_clock_data_skew_2_906ns,
+            .tx_control_with_iq_if = use_eec,
+            .radio09_mode = (radio->smi_channel_id == caribou_smi_channel_900) ? at86rf215_iq_if_mode : at86rf215_baseband_mode,
+            .radio24_mode = (radio->smi_channel_id == caribou_smi_channel_2400) ? at86rf215_iq_if_mode : at86rf215_baseband_mode,
+            .clock_skew = at86rf215_iq_clock_data_skew_4_906ns,
         };
         at86rf215_setup_iq_if(&radio->sys->modem, &modem_iq_config);
         cariboulite_own_carrier();
@@ -1239,7 +1359,7 @@ int cariboulite_radio_activate_channel(cariboulite_radio_state_st* radio,
             // here we need to configure lo bypass on the mixer
             rffc507x_output_lo(&radio->sys->mixer, 1);
         }
-        // otherwise we need the modem
+        // plain carrier (CW) mode
         else if (radio->cw_output)
         {        
             ZF_LOGD("Transmitting with cw_output");
@@ -1261,6 +1381,53 @@ int cariboulite_radio_activate_channel(cariboulite_radio_state_st* radio,
 
             // transition to state TX
             cariboulite_radio_set_modem_state(radio, cariboulite_radio_state_cmd_tx); 
+        }
+        // full I/Q sample streaming TX (RP1 PIO + FPGA v2+)
+        else
+        {
+            ZF_LOGD("Transmitting I/Q stream on ch=%d (fs_enum=%d, gap=%u, loopback=%d)",
+                    radio->type, radio->tx_fs,
+                    cariboulite_radio_tx_sample_gap_for_rate(radio->tx_fs),
+                    radio->tx_loopback_anabled ? 1 : 0);
+
+            if (radio->sys->board_info.numeric_product_id == system_type_cariboulite_full)
+            {
+                rffc507x_output_lo(&radio->sys->mixer, 0);
+            }
+
+            // Ensure DAC constant override is disabled so AT86RF215 modulates live LVDS I/Q
+            at86rf215_radio_set_tx_dac_input_iq(&radio->sys->modem,
+                                                GET_MODEM_CH(radio->type),
+                                                0, 0x3F,
+                                                0, 0x3F);
+
+            // Synchronize FPGA TX sample gap and SMI timeout rate for this radio's TX sample rate
+            uint8_t gap = cariboulite_radio_tx_sample_gap_for_rate(radio->tx_fs);
+            caribou_fpga_set_sys_ctrl_tx_sample_gap(&radio->sys->fpga, gap);
+            caribou_smi_set_sample_rate(&radio->sys->smi, (uint32_t)sample_rate_to_flt(radio->tx_fs));
+
+            // Put FPGA SMI bus into TX direction (Hi-Z on io_smi_data[7:0]) BEFORE Pi drives pins!
+            caribou_fpga_set_smi_channel(&radio->sys->fpga,
+                                         radio->type == cariboulite_channel_s1g ?
+                                             caribou_fpga_smi_channel_0 : caribou_fpga_smi_channel_1);
+            caribou_fpga_set_smi_ctrl_data_direction(&radio->sys->fpga, 0);
+
+            // Modem stays in TXPREP: with EEC=1, incoming TXC=1 frames automatically ramp up PA
+            // and TXC=0 idle frames automatically ramp down PA back to TXPREP.
+            cariboulite_radio_set_modem_state(radio, cariboulite_radio_state_cmd_tx_prep);
+
+            if (caribou_smi_set_driver_streaming_state(&radio->sys->smi, smi_stream_tx_channel) != 0)
+            {
+                ZF_LOGE("Failed to start the TX sample stream");
+                cariboulite_radio_set_modem_state(radio, cariboulite_radio_state_cmd_trx_off);
+                if (radio->type == cariboulite_channel_hif &&
+                    sys->board_info.numeric_product_id == system_type_cariboulite_full)
+                {
+                    caribou_fpga_set_io_ctrl_mode(&sys->fpga, 0, caribou_fpga_io_ctrl_rfm_low_power);
+                }
+                return -1;
+            }
+            sys->stream_owner = radio;
         }
     }
 
@@ -1350,13 +1517,55 @@ int cariboulite_radio_read_samples(cariboulite_radio_state_st* radio,
 }
 
 //=========================================================================
+int cariboulite_radio_write_samples_timeout(cariboulite_radio_state_st* radio,
+                            const cariboulite_sample_complex_int16* buffer,
+                            size_t length,
+                            int timeout_ms)
+{
+    if (radio == NULL || buffer == NULL) return -1;
+    if (!cariboulite_radio_tx_iq_supported(radio))
+    {
+        ZF_LOGE("Sending I/Q samples is not supported on this board/gateware");
+        return CARIBOULITE_RADIO_ERR_NOT_SUPPORTED;
+    }
+    if (!radio->active || radio->channel_direction != cariboulite_channel_dir_tx || radio->cw_output || radio->lo_output)
+    {
+        ZF_LOGE("Radio channel %d is not active for I/Q transmit", radio->type);
+        return -1;
+    }
+    if (radio->sys->stream_owner != NULL && radio->sys->stream_owner != radio)
+    {
+        ZF_LOGE("Can't write TX samples: the other channel owns the sample bus");
+        return CARIBOULITE_RADIO_ERR_BUSY;
+    }
+    return caribou_smi_write_timeout(&radio->sys->smi,
+                                     radio->smi_channel_id,
+                                     (const caribou_smi_sample_complex_int16*)buffer,
+                                     length,
+                                     timeout_ms);
+}
+
+//=========================================================================
 int cariboulite_radio_write_samples(cariboulite_radio_state_st* radio,
                             cariboulite_sample_complex_int16* buffer,
-                            size_t length)                            
-{   
-    // Nothing in the chain sends these samples: not the kernel driver, not the FPGA
-    ZF_LOGE("Sending I/Q samples is not supported");
-    return CARIBOULITE_RADIO_ERR_NOT_SUPPORTED;
+                            size_t length)
+{
+    return cariboulite_radio_write_samples_timeout(radio, buffer, length, -1);
+}
+
+//=========================================================================
+int cariboulite_radio_end_tx_burst(cariboulite_radio_state_st* radio, uint32_t drain_timeout_ms)
+{
+    if (radio == NULL || radio->sys == NULL) return -1;
+    if (radio->sys->stream_owner != radio) return 0;
+    return caribou_smi_end_tx_burst(&radio->sys->smi, drain_timeout_ms);
+}
+
+//=========================================================================
+int cariboulite_radio_get_tx_underruns(cariboulite_radio_state_st* radio)
+{
+    if (radio == NULL || radio->sys == NULL) return 0;
+    return caribou_smi_get_tx_underruns(&radio->sys->smi);
 }
 
 //=========================================================================

@@ -372,14 +372,28 @@ int cariboulite_release_io (sys_st* sys)
 int cariboulite_configure_fpga (sys_st* sys, cariboulite_firmware_source_en src, char* fpga_bin_path)
 {
     int ret = 0;
+    bool force_prog = sys->force_fpga_reprogramming != 0;
+
+    if (!force_prog)
+    {
+        caribou_fpga_get_status(&sys->fpga, NULL);
+        if (sys->fpga.status == caribou_fpga_status_operational &&
+            sys->fpga.versions.sys_ver < CARIBOU_FPGA_MIN_SYS_VER)
+        {
+            ZF_LOGI("FPGA running older gateware v%u (require v%u+) - reprogramming",
+                    sys->fpga.versions.sys_ver, CARIBOU_FPGA_MIN_SYS_VER);
+            force_prog = true;
+        }
+    }
+
  	switch (src)
 	{
 		case cariboulite_firmware_source_file:
-			ret = caribou_fpga_program_to_fpga_from_file(&sys->fpga, fpga_bin_path, sys->force_fpga_reprogramming);
+			ret = caribou_fpga_program_to_fpga_from_file(&sys->fpga, fpga_bin_path, force_prog);
 		break;
 
 		case cariboulite_firmware_source_blob:
-			ret = caribou_fpga_program_to_fpga(&sys->fpga, cariboulite_firmware, sizeof(cariboulite_firmware), sys->force_fpga_reprogramming);
+			ret = caribou_fpga_program_to_fpga(&sys->fpga, cariboulite_firmware, sizeof(cariboulite_firmware), force_prog);
 		break;
 
 		default:

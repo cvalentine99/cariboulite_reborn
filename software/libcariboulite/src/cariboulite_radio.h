@@ -631,18 +631,44 @@ int cariboulite_radio_read_samples_timeout(cariboulite_radio_state_st* radio,
 int cariboulite_radio_get_rx_dropped(cariboulite_radio_state_st* radio);
                             
 /**
- * @brief Write samples
+ * @brief Check whether I/Q sample transmission is supported on this hardware/gateware.
  *
- * Not supported at the moment: no sample is sent.
+ * Returns true on Raspberry Pi 5 / CM5 (RP1 PIO) with FPGA gateware v2+,
+ * and false on older SMI-only platforms or v1 gateware.
+ */
+bool cariboulite_radio_tx_iq_supported(cariboulite_radio_state_st* radio);
+
+/**
+ * @brief Write I/Q samples to the transmitter.
  *
  * @param radio a pre-allocated radio state structure
- * @param buffer a pre-allocated buffer of native samples (complex i/q int16)
+ * @param buffer native complex int16 I/Q samples (signed 13-bit range [-4096, 4095])
  * @param length the number of I/Q samples to write
- * @return always CARIBOULITE_RADIO_ERR_NOT_SUPPORTED
+ * @return number of samples written, 0 on timeout, or negative error code
  */
 int cariboulite_radio_write_samples(cariboulite_radio_state_st* radio,
                             cariboulite_sample_complex_int16* buffer,
-                            size_t length);  
+                            size_t length);
+
+/**
+ * @brief Write I/Q samples with an explicit timeout in milliseconds.
+ */
+int cariboulite_radio_write_samples_timeout(cariboulite_radio_state_st* radio,
+                            const cariboulite_sample_complex_int16* buffer,
+                            size_t length,
+                            int timeout_ms);
+
+/**
+ * @brief Signal end of a TX burst so idle TXC=0 frames ramp down the PA cleanly.
+ *
+ * @param drain_timeout_ms If > 0, waits up to this many ms for queued samples to drain.
+ */
+int cariboulite_radio_end_tx_burst(cariboulite_radio_state_st* radio, uint32_t drain_timeout_ms);
+
+/**
+ * @brief Get and clear the TX underrun count since the previous call.
+ */
+int cariboulite_radio_get_tx_underruns(cariboulite_radio_state_st* radio);
 
 /**
  * @brief Get Native Chunk (MTU)

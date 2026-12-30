@@ -213,7 +213,8 @@ static void fpga_smi_fifo(sys_st *sys)
     printf("        RX FIFO EMPTY: %d\n", status.rx_fifo_empty);
     printf("        TX FIFO FULL: %d\n", status.tx_fifo_full);
     printf("        RX CHANNEL: %d\n", status.smi_channel);
-    printf("        RX SMI TEST: %d\n", status.i_smi_test);
+    printf("        TX FIFO EMPTY: %d\n", status.tx_fifo_empty);
+    printf("        SMI DIR: %d\n", status.smi_dir);
 }
 
 //=================================================

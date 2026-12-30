@@ -374,6 +374,20 @@ int caribou_fpga_set_debug_modes (caribou_fpga_st* dev, bool dbg_fifo_push, bool
     uint8_t mode = ((dbg_fifo_push & 0x1) << 0) | ((dbg_fifo_pull & 0x1) << 1) | ((dbg_smi & 0x1) << 2 );
     return caribou_fpga_spi_transfer (dev, (uint8_t*)(&oc), &mode);
 }
+
+//--------------------------------------------------------------
+int caribou_fpga_set_debug_loopback_tx (caribou_fpga_st* dev, bool enable)
+{
+    CARIBOU_FPGA_CHECK_DEV(dev,"caribou_fpga_set_debug_loopback_tx");
+    caribou_fpga_opcode_st oc =
+    {
+        .rw  = caribou_fpga_rw_write,
+        .mid = caribou_fpga_mid_sys_ctrl,
+        .ioc = IOC_SYS_CTRL_DEBUG_MODES
+    };
+    uint8_t mode = enable ? (1u << 3) : 0u;
+    return caribou_fpga_spi_transfer (dev, (uint8_t*)(&oc), &mode);
+}
 //--------------------------------------------------------------
 int caribou_fpga_get_errors (caribou_fpga_st* dev, uint8_t *err_map)
 {
