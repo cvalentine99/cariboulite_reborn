@@ -85,13 +85,26 @@ check_failed() {
 ## --------------------------------------------------------------------
 ## update the git repo to include sub-modules
 ## --------------------------------------------------------------------
+PULL_REPO="0"
+for arg in "$@"; do
+    case "$arg" in
+        --pull) PULL_REPO="1" ;;
+    esac
+done
+
 printf "\n[  1  ] ${GREEN}CaribouLite Git Repo${NC}\n"
-if ! git pull; then
-    printf "${RED}git pull failed, building the code you already have.${NC}\n"
-    printf "If git complains about local changes in files that an older installer rewrote, run:\n"
-    printf "   git checkout -- software/utils/generate_bin_blob software/libcariboulite/src/caribou_smi/kernel/smi_stream_dev_gen.h\n"
+if [ "$PULL_REPO" = "1" ]; then
+    if ! git pull; then
+        printf "${RED}git pull failed, building the code you already have.${NC}\n"
+        printf "If git complains about local changes in files that an older installer rewrote, run:\n"
+        printf "   git checkout -- software/utils/generate_bin_blob software/libcariboulite/src/caribou_smi/kernel/smi_stream_dev_gen.h\n"
+    fi
+else
+    printf "${CYAN}Building local checkout (pass --pull to run 'git pull' first).${NC}\n"
 fi
-git submodule update --init || fail "could not fetch the iir submodule (git submodule update --init)"
+if [ ! -f "$ROOT_DIR/software/libcariboulite/src/iir/CMakeLists.txt" ]; then
+    git submodule update --init || fail "could not fetch the iir submodule (git submodule update --init)"
+fi
 
 ## --------------------------------------------------------------------
 ## dependencies

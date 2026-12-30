@@ -6,6 +6,8 @@ project(cariboulite
         
 set(CMAKE_BUILD_TYPE Release)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+include(CheckAtomic)
 
 # Bring the headers
 include_directories(./src)
@@ -27,7 +29,8 @@ set(TARGET_LINK_LIBS    datatypes
                         zf_log
                         rt
                         m
-                        pthread)
+                        pthread
+                        ${CARIBOULITE_ATOMIC_LIB})
 
 set(SOURCES_CPP_LIB src/CaribouLiteCpp.cpp src/CaribouLiteRadioCpp.cpp)
 
@@ -118,12 +121,13 @@ SOAPY_SDR_MODULE_UTIL(
         src/soapy_api/CaribouliteStream.cpp
         src/soapy_api/CaribouliteSession.cpp
         src/soapy_api/CaribouliteSensors.cpp
-    LIBRARIES cariboulite iir_static
+    LIBRARIES cariboulite iir_static ${CARIBOULITE_ATOMIC_LIB}
     DESTINATION "${SOAPY_DEST}"
     PREFIX ""
 )
-# SoapySDR loads the drivers of all radios into one program. Keep our functions
-# out of sight, some have the same names there (spi_init in libbladeRF).
+# SoapySDR loads the drivers of all radios into one program. Hide every internal
+# symbol (including C++ templates) so nothing collides across driver plugins.
+target_compile_options(SoapyCariboulite PRIVATE -fvisibility=hidden -fvisibility-inlines-hidden)
 target_link_options(SoapyCariboulite PRIVATE -Wl,-Bsymbolic-functions -Wl,--exclude-libs,ALL)
 endif (SoapySDR_FOUND)
 

@@ -731,9 +731,28 @@ int cariboulite_init_driver_minimal(sys_st *sys, hat_board_info_st *info, bool p
 	}
 	if (detected == 0)
 	{
-        ZF_LOGE("No CaribouLite HAT found. Check that it is seated properly, with the power unplugged, then boot again.");
-        ZF_LOGE("If it stays missing, its EEPROM may be blank. See docs/flashing/README.md.");
-        return -cariboulite_board_detection_failed;
+        if (sys->forced_sys_type == system_type_cariboulite_full ||
+            sys->forced_sys_type == system_type_cariboulite_ism)
+        {
+            ZF_LOGW("No HAT EEPROM found in /proc/device-tree/hat; using explicit board_variant override (%s)",
+                    sys->forced_sys_type == system_type_cariboulite_full ? "full" : "ism");
+            memset(&sys->board_info, 0, sizeof(sys->board_info));
+            snprintf(sys->board_info.category_name, sizeof(sys->board_info.category_name), "hat");
+            snprintf(sys->board_info.product_name, sizeof(sys->board_info.product_name), "CaribouLite RPI Hat");
+            snprintf(sys->board_info.product_vendor, sizeof(sys->board_info.product_vendor), "CaribouLabs LTD");
+            snprintf(sys->board_info.product_id, sizeof(sys->board_info.product_id), "0x%04x", (unsigned)sys->forced_sys_type);
+            snprintf(sys->board_info.product_version, sizeof(sys->board_info.product_version), "0x0001");
+            snprintf(sys->board_info.product_uuid, sizeof(sys->board_info.product_uuid), "00000000-0000-0000-0000-000000000000");
+            sys->board_info.numeric_product_id = (uint32_t)sys->forced_sys_type;
+            sys->board_info.numeric_version = 1;
+            sys->board_info.numeric_serial_number = 1;
+        }
+        else
+        {
+            ZF_LOGE("No CaribouLite HAT found. Check that it is seated properly, with the power unplugged, then boot again.");
+            ZF_LOGE("If it stays missing, its EEPROM may be blank. See docs/flashing/README.md (or pass board_variant=full|ism).");
+            return -cariboulite_board_detection_failed;
+        }
 	}
 	sys->sys_type = (system_type_en)sys->board_info.numeric_product_id;
 
@@ -742,14 +761,21 @@ int cariboulite_init_driver_minimal(sys_st *sys, hat_board_info_st *info, bool p
     int lock_ret = cariboulite_lock_board(sys);
     if (lock_ret != 0) return lock_ret;
 
-    // LINUX SIGNALS
+    // LINUX SIGNALS (skipped when hosted inside a shared library plugin)
     // --------------------------------------------------------------------
-	ZF_LOGD("Initializing signals");
-    if(cariboulite_setup_signals(sys) != 0)
+    if (!sys->skip_signal_handlers)
     {
-        ZF_LOGE("error signal list registration");
-        cariboulite_unlock_board(sys);
-        return -cariboulite_signal_registration_failed;
+        ZF_LOGD("Initializing signals");
+        if(cariboulite_setup_signals(sys) != 0)
+        {
+            ZF_LOGE("error signal list registration");
+            cariboulite_unlock_board(sys);
+            return -cariboulite_signal_registration_failed;
+        }
+    }
+    else
+    {
+        ZF_LOGD("Skipping process-wide signal handler installation (library mode)");
     }
 
     // CONFIGURE I/O
