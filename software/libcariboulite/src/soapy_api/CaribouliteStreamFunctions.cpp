@@ -97,14 +97,43 @@ SoapySDR::ArgInfoList Cariboulite::getStreamArgsInfo(const int direction, const 
     }
     else if (direction == SOAPY_SDR_TX)
     {
-        SoapySDR::ArgInfo cw;
-        cw.key = "CW";
-        cw.value = "0";
-        cw.name = "CW output";
-        cw.description = "1 = transmit a plain carrier. Needed for TX: sending samples does not work in this version";
-        cw.type = SoapySDR::ArgInfo::STRING;
-        cw.options = {"0", "1"};
-        streamArgs.push_back(cw);
+        {
+            SoapySDR::ArgInfo info;
+            info.key = "bufflen";
+            info.value = "0";
+            info.name = "Buffer Length";
+            info.description = "Stream MTU in complex samples (0 = automatic rate-scaled 2048..16384; valid 512..65536)";
+            info.units = "samples";
+            info.type = SoapySDR::ArgInfo::INT;
+            info.range = SoapySDR::Range(512, 65536, 4);
+            streamArgs.push_back(info);
+        }
+        {
+            SoapySDR::ArgInfo info;
+            info.key = "raw13bit";
+            info.value = "false";
+            info.name = "Raw 13-bit CS16";
+            info.description = "Accept legacy right-aligned 13-bit CS16 samples ([-4096, 4095]) instead of MSB-aligned";
+            info.type = SoapySDR::ArgInfo::BOOL;
+            streamArgs.push_back(info);
+        }
+        {
+            SoapySDR::ArgInfo cw;
+            cw.key = "CW";
+            cw.value = "0";
+            cw.name = "CW output";
+            if (cariboulite_radio_tx_iq_supported((cariboulite_radio_state_st*)radio))
+            {
+                cw.description = "1 = transmit a plain CW carrier; 0 = transmit live I/Q samples (RP1 PIO + FPGA v2+)";
+            }
+            else
+            {
+                cw.description = "1 = transmit a plain carrier (I/Q TX requires Raspberry Pi 5 with FPGA v2+)";
+            }
+            cw.type = SoapySDR::ArgInfo::STRING;
+            cw.options = {"0", "1"};
+            streamArgs.push_back(cw);
+        }
     }
     return streamArgs;
 }
@@ -140,25 +169,28 @@ SoapySDR::Stream *Cariboulite::setupStream(const int direction,
         throw std::runtime_error("Cariboulite::setupStream: stream is currently active; deactivate first");
     }
 
+    bool use_cw = false;
     if (direction == SOAPY_SDR_TX)
     {
-        auto cw = args.find("CW");
-        if (cw == args.end() || cw->second.compare("1"))
+        use_cw = parseStreamBool(args, "CW", false);
+        if (!use_cw && !cariboulite_radio_tx_iq_supported(radio))
         {
-            throw std::runtime_error("CaribouLite: sending samples does not work in this version. "
-                                     "Only a plain carrier does, with the stream argument CW=1");
+            throw std::runtime_error("CaribouLite: I/Q sample TX requires Raspberry Pi 5 (RP1 PIO) with FPGA gateware v2+. "
+                                     "Use CW=1 for a plain carrier on older boards");
         }
     }
 
     size_t req_bufflen = parseStreamSize(args, "bufflen", 0);
     size_t req_buffers = parseStreamSize(args, "buffers", 0);
     bool use_raw13 = parseStreamBool(args, "raw13bit", false);
-    double rate_hz = current_rx_rate.load(std::memory_order_relaxed);
+    double rate_hz = (direction == SOAPY_SDR_TX)
+                         ? current_tx_rate.load(std::memory_order_relaxed)
+                         : current_rx_rate.load(std::memory_order_relaxed);
 
     stream->configure(format, rate_hz, req_bufflen, req_buffers, use_raw13);
 
     // only the TX stream can ever have this set, activateStream applies it
-    stream->cw_output = (direction == SOAPY_SDR_TX);
+    stream->cw_output = (direction == SOAPY_SDR_TX) && use_cw;
     return stream;
 }
 
@@ -262,7 +294,7 @@ int Cariboulite::activateStream(SoapySDR::Stream *stream,
         }
         if (ret == CARIBOULITE_RADIO_ERR_NOT_SUPPORTED)
         {
-            SoapySDR_logf(SOAPY_SDR_ERROR, "activateStream %s: sending samples does not work in this version, only CW=1", dir);
+            SoapySDR_logf(SOAPY_SDR_ERROR, "activateStream %s: I/Q TX requires RP1 PIO transport and FPGA v2+; only CW=1 is supported here", dir);
             return SOAPY_SDR_NOT_SUPPORTED;
         }
         SoapySDR_logf(SOAPY_SDR_ERROR, "activateStream %s: the radio could not be started (%d)", dir, ret);
@@ -539,9 +571,8 @@ int Cariboulite::writeStream(SoapySDR::Stream *stream,
                              const long long timeNs,
                              const long timeoutUs)
 {
-    (void)flags;
     (void)timeNs;
-    if (stream == nullptr || buffs == nullptr || buffs[0] == nullptr)
+    if (stream == nullptr || (numElems > 0 && (buffs == nullptr || buffs[0] == nullptr)))
     {
         return SOAPY_SDR_STREAM_ERROR;
     }
@@ -549,6 +580,25 @@ int Cariboulite::writeStream(SoapySDR::Stream *stream,
     {
         return SOAPY_SDR_NOT_SUPPORTED;
     }
+    if (stream->cw_output)
+    {
+        return SOAPY_SDR_NOT_SUPPORTED;
+    }
+    if (stream != active_stream.load(std::memory_order_acquire) || !stream->isStreamActive())
+    {
+        SoapySDR::Stream::WaitTimeout(timeoutUs);
+        return SOAPY_SDR_TIMEOUT;
+    }
 
-    return stream->WriteSamplesGen(buffs[0], numElems, timeoutUs);
+    const bool end_burst = (flags & SOAPY_SDR_END_BURST) != 0;
+    bool underflowed = false;
+    int ret = stream->WriteSamplesGen((numElems > 0) ? buffs[0] : nullptr,
+                                      numElems, timeoutUs, end_burst, underflowed);
+    if (underflowed)
+    {
+        SoapySDR_log(SOAPY_SDR_SSI, "U");
+        stream->pushStatusEvent(SOAPY_SDR_UNDERFLOW, getHardwareTime(""));
+    }
+    flags &= ~SOAPY_SDR_MORE_FRAGMENTS;
+    return ret;
 }

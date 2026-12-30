@@ -20,7 +20,7 @@ sudo apt install build-essential cmake pkg-config
 # SoapySDR version 0.8+. Without it only the C / C++ library is built
 sudo apt install libsoapysdr-dev soapysdr-tools
 
-# Raspberry Pi 5 only. Without it the build works, but the Pi 5 cannot receive
+# Raspberry Pi 5 only. Without it the build works, but the Pi 5 cannot receive or transmit I/Q
 sudo apt install libpio-dev
 ```
 

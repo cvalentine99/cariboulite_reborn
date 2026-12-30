@@ -160,6 +160,94 @@ static void test_dc_blocker_and_iq_swap()
                 dc_i, dc_q, ac_rms);
 }
 
+// Software reference model of firmware/smi_ctrl.v + firmware/top.v TX framing
+// Verifies the exact 4-byte SMI wire format (SOF, TXC, I[12:0], Q[12:0]), clamping,
+// HiF Region 1 invert_iq swap, and TX_IDLE_WORD (TXC=0 PA ramp-down).
+static void pack_smi_tx_sample(int32_t i_in, int32_t q_in, bool swap_iq, bool txc, uint8_t dst[4])
+{
+    int32_t ii = swap_iq ? q_in : i_in;
+    int32_t qq = swap_iq ? i_in : q_in;
+    if (ii > 4095) ii = 4095;
+    else if (ii < -4096) ii = -4096;
+    if (qq > 4095) qq = 4095;
+    else if (qq < -4096) qq = -4096;
+
+    uint32_t ui = static_cast<uint32_t>(ii & 0x1FFF);
+    uint32_t uq = static_cast<uint32_t>(qq & 0x1FFF);
+
+    dst[0] = static_cast<uint8_t>((txc ? 0xC0u : 0x80u) | ((ui >> 8) & 0x1Fu));
+    dst[1] = static_cast<uint8_t>((ui >> 1) & 0x7Fu);
+    dst[2] = static_cast<uint8_t>(((ui & 0x01u) << 6) | ((uq >> 7) & 0x3Fu));
+    dst[3] = static_cast<uint8_t>(uq & 0x7Fu);
+}
+
+static uint32_t fpga_smi_ctrl_reconstruct(const uint8_t b[4])
+{
+    // Mirrors firmware/smi_ctrl.v lines 195-230 + firmware/top.v line 470 exactly
+    check((b[0] & 0x80u) != 0, "SMI TX Byte 0 missing SOF (MSB=1)");
+    check((b[1] & 0x80u) == 0 && (b[2] & 0x80u) == 0 && (b[3] & 0x80u) == 0,
+          "SMI TX payload byte 1..3 has MSB=1 (would falsely trigger SOF resync!)");
+
+    uint32_t txc   = (b[0] >> 6) & 0x01u;
+    uint32_t stage = ((static_cast<uint32_t>(b[0] & 0x1Fu)) << 15) |
+                     ((static_cast<uint32_t>(b[1] & 0x7Fu)) << 8)  |
+                     ((static_cast<uint32_t>((b[2] >> 6) & 0x01u)) << 7) |
+                     (txc << 6) |
+                     (static_cast<uint32_t>(b[2] & 0x3Fu));
+    uint32_t packed28 = (stage << 8) | ((static_cast<uint32_t>(b[3] & 0x7Fu)) << 1);
+    return (2u << 30) | (((packed28 >> 14) & 0x3FFFu) << 16) |
+           (1u << 14) | (packed28 & 0x3FFFu);
+}
+
+static void test_tx_smi_framing_and_invert_iq()
+{
+    // 1. Verify lb_frame exact equivalence: I=+513 (0x0201), TXC=1, Q=-2012 (0x1824) -> 0x84037048
+    uint8_t lb_bytes[4];
+    pack_smi_tx_sample(513, -2012, false, true, lb_bytes);
+    check(fpga_smi_ctrl_reconstruct(lb_bytes) == 0x84037048u,
+          "SMI TX framing mismatch against lvds_tx lb_frame (0x84037048)");
+
+    // 2. Verify TX_IDLE_WORD (0x00000080 -> bytes 80 00 00 00) decodes to I=0, TXC=0, Q=0 (0x80004000)
+    uint8_t idle_bytes[4] = {0x80, 0x00, 0x00, 0x00};
+    check(fpga_smi_ctrl_reconstruct(idle_bytes) == 0x80004000u,
+          "TX_IDLE_WORD does not decode to AT86RF215 TXC=0 idle frame 0x80004000");
+
+    // 3. Exhaustive 13-bit signed sweep [-4096, 4095] with both normal and swap_iq=true
+    for (int swap = 0; swap < 2; ++swap)
+    {
+        for (int32_t v = -4096; v <= 4095; ++v)
+        {
+            int32_t qv = -1 - v; // spans [+4095 .. -4096]
+            uint8_t b[4];
+            pack_smi_tx_sample(v, qv, swap != 0, true, b);
+            uint32_t word = fpga_smi_ctrl_reconstruct(b);
+
+            int16_t dec_i = static_cast<int16_t>((word >> 17) & 0x1FFF);
+            int16_t dec_q = static_cast<int16_t>((word >> 1) & 0x1FFF);
+            if (dec_i >= 0x1000) dec_i -= 0x2000;
+            if (dec_q >= 0x1000) dec_q -= 0x2000;
+            int16_t exp_i = static_cast<int16_t>(swap ? qv : v);
+            int16_t exp_q = static_cast<int16_t>(swap ? v : qv);
+            if (dec_i != exp_i || dec_q != exp_q || ((word >> 16) & 1u) != 1u ||
+                (word & 0xC000C001u) != 0x80004000u)
+            {
+                check(false, "Exhaustive 13-bit SMI TX framing round-trip failed");
+                break;
+            }
+        }
+    }
+
+    // 4. Out-of-range saturation clamping
+    uint8_t clamp_b[4];
+    pack_smi_tx_sample(10000, -10000, false, true, clamp_b);
+    uint32_t cw = fpga_smi_ctrl_reconstruct(clamp_b);
+    int16_t ci = static_cast<int16_t>((cw >> 17) & 0x1FFF); if (ci >= 0x1000) ci -= 0x2000;
+    int16_t cq = static_cast<int16_t>((cw >> 1) & 0x1FFF);  if (cq >= 0x1000) cq -= 0x2000;
+    check(ci == 4095 && cq == -4096, "SMI TX clamping saturation failed");
+
+    std::printf("[PASS] test_tx_smi_framing_and_invert_iq (16384 13-bit vectors)\n");
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && std::strcmp(argv[1], "--leak-control") == 0)
@@ -174,6 +262,7 @@ int main(int argc, char **argv)
     test_all_13bit_values_neon_vs_scalar();
     test_tx_clamping_and_extremes();
     test_dc_blocker_and_iq_swap();
+    test_tx_smi_framing_and_invert_iq();
 
     if (g_failures > 0)
     {

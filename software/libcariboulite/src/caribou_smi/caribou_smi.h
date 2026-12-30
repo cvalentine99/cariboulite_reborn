@@ -104,6 +104,11 @@ int caribou_smi_read_timeout(caribou_smi_st* dev, caribou_smi_channel_en channel
                         
 int caribou_smi_write(caribou_smi_st* dev, caribou_smi_channel_en channel, 
                         caribou_smi_sample_complex_int16* buffer, size_t length_samples);
+int caribou_smi_write_timeout(caribou_smi_st* dev, caribou_smi_channel_en channel,
+                        const caribou_smi_sample_complex_int16* buffer, size_t length_samples,
+                        int timeout_ms);
+int caribou_smi_end_tx_burst(caribou_smi_st* dev, uint32_t drain_timeout_ms);
+int caribou_smi_get_tx_underruns(caribou_smi_st* dev);
 
 size_t caribou_smi_get_native_batch_samples(caribou_smi_st* dev);
 

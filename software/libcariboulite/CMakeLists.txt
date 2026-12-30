@@ -147,11 +147,13 @@ add_executable(caribou_programmer ${SOURCES_CARIBOU_PROGRAMMER})
 add_executable(cariboulite_test_app ${SOURCES_TEST_MAIN})
 add_executable(cariboulite_util ${SOURCES_MAIN})
 add_executable(test_converters test/test_converters.cpp)
+add_executable(test_tx_loopback test/test_tx_loopback.c)
 
 target_link_libraries(caribou_programmer cariboulite)
 target_link_libraries(cariboulite_test_app cariboulite)
 target_link_libraries(cariboulite_util cariboulite)
 target_link_libraries(test_converters m)
+target_link_libraries(test_tx_loopback cariboulite)
 
 enable_testing()
 add_test(NAME test_converters COMMAND test_converters)

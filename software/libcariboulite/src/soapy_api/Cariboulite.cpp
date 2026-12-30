@@ -54,6 +54,7 @@ Cariboulite::Cariboulite(const SoapySDR::Kwargs &args)
     , dc_cancel_enabled(false)
     , iq_swap_enabled(false)
     , current_rx_rate(4000000.0)
+    , current_tx_rate(4000000.0)
     , base_wall_ns(steadyNowNs())
     , base_hw_ns(0)
     , stream_start_hw_ns(0)
@@ -99,6 +100,9 @@ Cariboulite::Cariboulite(const SoapySDR::Kwargs &args)
     double initial_rate = getSampleRate(SOAPY_SDR_RX, 0);
     current_rx_rate.store(initial_rate, std::memory_order_relaxed);
     rx_stream->setFilterSampleRate(initial_rate);
+    double initial_tx_rate = getSampleRate(SOAPY_SDR_TX, 0);
+    current_tx_rate.store(initial_tx_rate, std::memory_order_relaxed);
+    tx_stream->setFilterSampleRate(initial_tx_rate);
 }
 
 //========================================================
@@ -433,6 +437,8 @@ void Cariboulite::setSampleRate(const int direction, const size_t channel, const
     else if (direction == SOAPY_SDR_TX)
     {
         cariboulite_radio_set_tx_samp_cutoff((cariboulite_radio_state_st*)radio, fs, radio->tx_fcut);
+        current_tx_rate.store(best_rate, std::memory_order_relaxed);
+        tx_stream->setFilterSampleRate(best_rate);
     }
 }
 

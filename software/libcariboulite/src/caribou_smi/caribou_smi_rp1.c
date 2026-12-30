@@ -17,18 +17,28 @@
 #include "caribou_smi_rp1.h"
 
 #define PIN_CHANNEL     2       // "SA3": 0 = 900 MHz, 1 = 2.4 GHz
-#define PIN_DIR         3       // "SA2": 1 = FPGA drives the data pins
+#define PIN_DIR         3       // "SA2": 1 = FPGA drives the data pins, 0 = Pi drives (TX) / Hi-Z
 #define PIN_SOE         6       // read clock, the FPGA acts on its falling edge
-#define PIN_SWE         7       // write clock, unused here and kept high
-#define PIN_DATA        8       // 8 pins
-#define PIN_READ_REQ    24      // high while the FPGA has samples waiting
+#define PIN_SWE         7       // write clock, the FPGA latches TX bytes on its falling edge
+#define PIN_DATA        8       // 8 pins (GPIO 8..15)
+#define PIN_READ_REQ    24      // high while the FPGA has RX samples waiting
+#define PIN_WRITE_REQ   25      // high while the FPGA TX FIFO has space (!almost_full)
 
 #define SAMPLE_BYTES    4
 #define IS_SAMPLE(s)    (((s) & 0xC001C000) == 0x80004000)
 
+// Idle TX framed word: SOF=1, TXC=0 (PA off / TXPREP), CTX=0, I=0, Q=0 (bytes: 80 00 00 00)
+#define TX_IDLE_WORD    0x00000080u
+
 //=========================================================================
 void caribou_smi_rp1_setup_ios(void)
 {
+    // Return data pins to input FIRST before touching direction/clocks (zero bus contention)
+    for (int i = 0; i < 8; i++)
+    {
+        io_utils_setup_gpio(PIN_DATA + i, io_utils_dir_input, io_utils_pull_off);
+    }
+
     // levels first, so that no clock edge appears when the outputs turn on
     io_utils_write_gpio(PIN_SOE, 1);
     io_utils_write_gpio(PIN_SWE, 1);
@@ -39,12 +49,9 @@ void caribou_smi_rp1_setup_ios(void)
     io_utils_setup_gpio(PIN_DIR, io_utils_dir_output, io_utils_pull_off);
     io_utils_setup_gpio(PIN_CHANNEL, io_utils_dir_output, io_utils_pull_off);
 
-    for (int i = 0; i < 8; i++)
-    {
-        io_utils_setup_gpio(PIN_DATA + i, io_utils_dir_input, io_utils_pull_off);
-    }
-    // reads as "nothing waiting" when no FPGA drives it
+    // reads as "not ready" when no FPGA drives them
     io_utils_setup_gpio(PIN_READ_REQ, io_utils_dir_input, io_utils_pull_down);
+    io_utils_setup_gpio(PIN_WRITE_REQ, io_utils_dir_input, io_utils_pull_down);
 }
 
 //=========================================================================
@@ -108,12 +115,42 @@ static const uint16_t rx_instructions[] =
 };
 #define RX_LENGTH       (sizeof(rx_instructions) / sizeof(rx_instructions[0]))
 
-// The kernel's DMA ring: 32 ms at 4 MSPS
+/*
+ * TX: one 4-byte framed sample per loop, in 5 ns cycles (200 MHz RP1 PIO):
+ *
+ *      wait 1 gpio 25     side 1           FPGA TX FIFO has >= 64 samples free (!almost_full)
+ *      out pins, 8        side 1 [3]   \   drive byte on GPIO 8..15, 20 ns setup before SWE edge
+ *      nop                side 0 [4]   /   four times: SWE low 25 ns (FPGA latches on negedge SWE)
+ *
+ * Wrap returns immediately to wait 1 gpio 25 side 1, raising SWE while byte 3 holds on pins.
+ * 37 cycles per sample = 185 ns = 21.6 MB/s (5.4 MSPS peak vs 4.0 MSPS modem rate).
+ */
+#define OP_WAIT_TX_REQ  (0x3080 | PIN_WRITE_REQ)
+#define OP_OUT_BYTE     0x7308              // out pins, 8  side 1 [3]
+#define OP_TX_CLK_LOW   0xa442              // nop          side 0 [4]
+static const uint16_t tx_instructions[] =
+{
+    OP_WAIT_TX_REQ,
+    OP_OUT_BYTE, OP_TX_CLK_LOW,
+    OP_OUT_BYTE, OP_TX_CLK_LOW,
+    OP_OUT_BYTE, OP_TX_CLK_LOW,
+    OP_OUT_BYTE, OP_TX_CLK_LOW,
+};
+#define TX_LENGTH       (sizeof(tx_instructions) / sizeof(tx_instructions[0]))
+
+// The kernel's RX DMA ring: 32 ms at 4 MSPS
 #define DMA_CHUNK       8192
 #define DMA_CHUNKS      64
 
-// Our own buffer behind it: 262 ms at 4 MSPS. A power of two.
+// The kernel's TX cyclic DMA ring: 4.1 ms at 4 MSPS (41 ms at 400 kSPS),
+// period = 512 samples (matches SoapySDR minimum MTU so aligned writes never pad).
+#define TX_DMA_CHUNK    2048
+#define TX_DMA_CHUNKS   32
+
+// Our own buffer behind it: 262 ms RX at 4 MSPS (power of two).
+// For TX, cap queued userspace depth to 256 KiB (16.4 ms @ 4 MSPS) for snappy burst latency.
 #define RING_SIZE       (4u * 1024 * 1024)
+#define TX_RING_LIMIT   (256u * 1024)
 
 // Chunks to look for whole samples in before passing data on regardless
 #define ALIGN_TRIES     8
@@ -127,6 +164,7 @@ static const uint16_t rx_instructions[] =
 struct caribou_smi_rp1
 {
     bool running;
+    bool tx_mode;
     PIO pio;
     int sm;
     uint prog_offs;
@@ -138,11 +176,17 @@ struct caribou_smi_rp1
 
     pthread_mutex_t mtx;            // guards everything below
     pthread_cond_t data_ready;
+    pthread_cond_t space_ready;
     bool stopped;
     uint8_t* ring;
     uint64_t written;               // total bytes in and out of the ring
     uint64_t consumed;
     uint32_t dropped;
+    uint32_t tx_underruns;
+    bool tx_burst_active;
+    uint64_t tx_end_burst_pos;
+    uint64_t tx_chunks_pulled;
+    uint64_t tx_chunks_submitted;
     int error;
 };
 
@@ -408,6 +452,116 @@ static void* rx_thread(void* arg)
 }
 
 //=========================================================================
+static void fill_tx_idle(uint8_t* dst, size_t bytes)
+{
+    uint32_t idle = TX_IDLE_WORD;
+    for (size_t off = 0; off + SAMPLE_BYTES <= bytes; off += SAMPLE_BYTES)
+    {
+        memcpy(dst + off, &idle, SAMPLE_BYTES);
+    }
+}
+
+//=========================================================================
+static void* tx_thread(void* arg)
+{
+    caribou_smi_rp1_st* dev = arg;
+    uint8_t chunk[TX_DMA_CHUNK];
+    int old;
+
+    pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &old);
+    pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, &old);
+
+    while (true)
+    {
+        pthread_mutex_lock(&dev->mtx);
+        if (dev->stopped)
+        {
+            pthread_mutex_unlock(&dev->mtx);
+            return NULL;
+        }
+
+        size_t avail = (size_t)(dev->written - dev->consumed);
+        size_t take = avail < TX_DMA_CHUNK ? avail : TX_DMA_CHUNK;
+
+        if (take > 0)
+        {
+            size_t pos = (size_t)(dev->consumed % RING_SIZE);
+            size_t first = RING_SIZE - pos < take ? RING_SIZE - pos : take;
+            memcpy(chunk, dev->ring + pos, first);
+            if (take > first)
+            {
+                memcpy(chunk + first, dev->ring, take - first);
+            }
+            dev->consumed += take;
+        }
+
+        if (take < TX_DMA_CHUNK)
+        {
+            // Pad remaining samples with TXC=0 idle frames so AT86RF215 ramps PA down cleanly
+            fill_tx_idle(chunk + take, TX_DMA_CHUNK - take);
+
+            if (dev->tx_burst_active)
+            {
+                if (dev->tx_end_burst_pos > 0 && dev->consumed >= dev->tx_end_burst_pos)
+                {
+                    // Clean end-of-burst reached
+                    dev->tx_burst_active = false;
+                    dev->tx_end_burst_pos = 0;
+                }
+                else
+                {
+                    // Host failed to keep up mid-burst
+                    dev->tx_underruns++;
+                }
+            }
+        }
+        else if (dev->tx_burst_active && dev->tx_end_burst_pos > 0 &&
+                 dev->consumed >= dev->tx_end_burst_pos)
+        {
+            dev->tx_burst_active = false;
+            dev->tx_end_burst_pos = 0;
+        }
+
+        dev->tx_chunks_pulled++;
+        pthread_cond_broadcast(&dev->space_ready);
+        pthread_mutex_unlock(&dev->mtx);
+
+        int ret;
+        do
+        {
+            pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, &old);
+            ret = pio_sm_xfer_data(dev->pio, dev->sm, PIO_DIR_TO_SM, TX_DMA_CHUNK, chunk);
+            pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &old);
+        } while (ret == -EINTR);
+
+        if (ret == -EPIPE)
+        {
+            // Cyclic output DMA wrapped onto a stale period; driver resyncs automatically
+            pthread_mutex_lock(&dev->mtx);
+            dev->tx_underruns++;
+            dev->tx_chunks_submitted++;
+            pthread_cond_broadcast(&dev->space_ready);
+            pthread_mutex_unlock(&dev->mtx);
+            continue;
+        }
+        if (ret < 0)
+        {
+            ZF_LOGE("writing TX samples failed (%s)", strerror(-ret));
+            pthread_mutex_lock(&dev->mtx);
+            dev->error = ret;
+            pthread_cond_broadcast(&dev->space_ready);
+            pthread_mutex_unlock(&dev->mtx);
+            return NULL;
+        }
+
+        pthread_mutex_lock(&dev->mtx);
+        dev->tx_chunks_submitted++;
+        pthread_cond_broadcast(&dev->space_ready);
+        pthread_mutex_unlock(&dev->mtx);
+    }
+}
+
+//=========================================================================
 caribou_smi_rp1_st* caribou_smi_rp1_open(void)
 {
     caribou_smi_rp1_st* dev = calloc(1, sizeof(*dev));
@@ -426,6 +580,7 @@ caribou_smi_rp1_st* caribou_smi_rp1_open(void)
     pthread_condattr_init(&attr);
     pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
     pthread_cond_init(&dev->data_ready, &attr);
+    pthread_cond_init(&dev->space_ready, &attr);
     pthread_condattr_destroy(&attr);
     pthread_mutex_init(&dev->mtx, NULL);
     pthread_mutex_init(&dev->bus_mtx, NULL);
@@ -440,6 +595,7 @@ void caribou_smi_rp1_close(caribou_smi_rp1_st* dev)
     if (dev == NULL) return;
     caribou_smi_rp1_stop(dev);
     pthread_cond_destroy(&dev->data_ready);
+    pthread_cond_destroy(&dev->space_ready);
     pthread_mutex_destroy(&dev->mtx);
     pthread_mutex_destroy(&dev->bus_mtx);
     free(dev->ring);
@@ -489,6 +645,7 @@ int caribou_smi_rp1_start(caribou_smi_rp1_st* dev, int channel)
     dev->prog_offs = offs;
     dev->config = c;
     dev->stopping = false;
+    dev->tx_mode = false;
     prepare_sm(dev);
 
     int ret = pio_sm_config_xfer_flags(pio, sm, PIO_DIR_FROM_SM, DMA_CHUNK, DMA_CHUNKS,
@@ -533,26 +690,134 @@ fail:
 }
 
 //=========================================================================
+int caribou_smi_rp1_start_tx(caribou_smi_rp1_st* dev, int channel)
+{
+    if (dev == NULL) return -1;
+    caribou_smi_rp1_stop(dev);
+
+    // Ensure safe bus turnaround before claiming PIN_DATA as outputs.
+    // Caller must have already set FPGA SMI dir = 0 (Hi-Z) via SPI.
+    caribou_smi_rp1_setup_ios();
+    io_utils_write_gpio(PIN_DIR, 0);
+    io_utils_write_gpio(PIN_CHANNEL, channel ? 1 : 0);
+    io_utils_write_gpio(PIN_SOE, 1);
+    io_utils_write_gpio(PIN_SWE, 1);
+
+    PIO pio = pio_open(0);
+    if (PIO_IS_ERR(pio))
+    {
+        ZF_LOGE("couldn't open the PIO, /dev/pio0 (%s)", strerror(-PIO_ERR_VAL(pio)));
+        caribou_smi_rp1_setup_ios();
+        return -1;
+    }
+    pio_enable_fatal_errors(pio, false);
+
+    const pio_program_t program = { .instructions = tx_instructions, .length = TX_LENGTH, .origin = -1 };
+    int sm = pio_claim_unused_sm(pio, false);
+    uint offs = sm < 0 ? PIO_ORIGIN_INVALID : pio_add_program(pio, &program);
+    if (offs == PIO_ORIGIN_INVALID || pio_get_error(pio))
+    {
+        ZF_LOGE("no room left in the PIO for TX program");
+        caribou_smi_rp1_setup_ios();
+        pio_close(pio);
+        return -1;
+    }
+
+    pio_sm_config c = pio_get_default_sm_config();
+    sm_config_set_out_pins(&c, PIN_DATA, 8);
+    sm_config_set_sideset(&c, 1, false, false);
+    sm_config_set_sideset_pins(&c, PIN_SWE);
+    sm_config_set_out_shift(&c, true, true, 32);    // shift right (Byte 0 LSB first), autopull 32b
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);
+    sm_config_set_wrap(&c, offs, offs + TX_LENGTH - 1);
+    sm_config_set_clkdiv(&c, 1.0f);
+
+    dev->pio = pio;
+    dev->sm = sm;
+    dev->prog_offs = offs;
+    dev->config = c;
+    dev->stopping = false;
+    dev->tx_mode = true;
+
+    pio_sm_init(pio, sm, offs, &c);
+    // Drive SWE=1 and DATA=0x00 (MSB=0, ignored by smi_ctrl) before handing pins to PIO
+    pio_sm_set_pins_with_mask(pio, sm, (1u << PIN_SWE), (1u << PIN_SWE) | (0xFFu << PIN_DATA));
+    pio_sm_set_consecutive_pindirs(pio, sm, PIN_SWE, 1, true);
+    pio_sm_set_consecutive_pindirs(pio, sm, PIN_DATA, 8, true);
+    pio_gpio_init(pio, PIN_SWE);
+    for (int i = 0; i < 8; i++)
+    {
+        pio_gpio_init(pio, PIN_DATA + i);
+    }
+
+    int ret = pio_sm_config_xfer_flags(pio, sm, PIO_DIR_TO_SM, TX_DMA_CHUNK, TX_DMA_CHUNKS,
+                                       PIO_DMA_CYCLIC | PIO_DMA_FORCE_HEAVY);
+    if (ret < 0 || pio_get_error(pio))
+    {
+        ZF_LOGE("couldn't set up TX cyclic DMA (%s), kernel 6.18.60 or later is needed", strerror(-ret));
+        goto fail;
+    }
+
+    pthread_mutex_lock(&dev->mtx);
+    dev->stopped = false;
+    dev->written = dev->consumed = 0;
+    dev->tx_underruns = 0;
+    dev->tx_burst_active = false;
+    dev->tx_end_burst_pos = 0;
+    dev->tx_chunks_pulled = 0;
+    dev->tx_chunks_submitted = 0;
+    dev->error = 0;
+    pthread_mutex_unlock(&dev->mtx);
+
+    ret = pthread_create(&dev->thread, NULL, tx_thread, dev);
+    if (ret != 0)
+    {
+        ZF_LOGE("couldn't start the TX sample thread (%s)", strerror(ret));
+        goto fail;
+    }
+    struct sched_param prio = { .sched_priority = 10 };
+    pthread_setschedparam(dev->thread, SCHED_FIFO, &prio);
+
+    dev->running = true;
+    pio_sm_set_enabled(pio, sm, true);
+    if (pio_get_error(pio))
+    {
+        ZF_LOGE("couldn't start the TX PIO");
+        caribou_smi_rp1_stop(dev);
+        return -1;
+    }
+    return 0;
+
+fail:
+    dev->tx_mode = false;
+    caribou_smi_rp1_setup_ios();
+    pio_close(pio);
+    return -1;
+}
+
+//=========================================================================
 int caribou_smi_rp1_stop(caribou_smi_rp1_st* dev)
 {
-    if (!dev->running) return 0;
+    if (dev == NULL || !dev->running) return 0;
 
     pthread_mutex_lock(&dev->bus_mtx);
     dev->stopping = true;
     pio_sm_set_enabled(dev->pio, dev->sm, false);
-    // Before the PIO lets go of the clock pin
+    // Return GPIO 8..15 to inputs and SWE/SOE high BEFORE closing PIO
     caribou_smi_rp1_setup_ios();
     pthread_mutex_unlock(&dev->bus_mtx);
 
     pthread_mutex_lock(&dev->mtx);
     dev->stopped = true;
     pthread_cond_broadcast(&dev->data_ready);
+    pthread_cond_broadcast(&dev->space_ready);
     pthread_mutex_unlock(&dev->mtx);
 
     pthread_cancel(dev->thread);
     pthread_join(dev->thread, NULL);
     pio_close(dev->pio);
     dev->running = false;
+    dev->tx_mode = false;
     return 0;
 }
 
@@ -561,7 +826,7 @@ int caribou_smi_rp1_read(caribou_smi_rp1_st* dev, uint8_t* buffer, size_t len, u
 {
     len -= len % SAMPLE_BYTES;
     if (len > RING_SIZE / 2) len = RING_SIZE / 2;
-    if (!dev->running || len == 0) return 0;
+    if (!dev->running || dev->tx_mode || len == 0) return 0;
 
     struct timespec until;
     clock_gettime(CLOCK_MONOTONIC, &until);
@@ -607,10 +872,128 @@ int caribou_smi_rp1_read(caribou_smi_rp1_st* dev, uint8_t* buffer, size_t len, u
 }
 
 //=========================================================================
+int caribou_smi_rp1_write(caribou_smi_rp1_st* dev, const uint8_t* buffer, size_t len, uint32_t timeout_ms)
+{
+    if (dev == NULL || buffer == NULL) return -1;
+    len -= len % SAMPLE_BYTES;
+    if (len == 0) return 0;
+    if (!dev->running || !dev->tx_mode) return -1;
+
+    struct timespec until;
+    clock_gettime(CLOCK_MONOTONIC, &until);
+    until.tv_sec += timeout_ms / 1000;
+    until.tv_nsec += (timeout_ms % 1000) * 1000000L;
+    if (until.tv_nsec >= 1000000000L)
+    {
+        until.tv_sec++;
+        until.tv_nsec -= 1000000000L;
+    }
+
+    size_t total_written = 0;
+
+    pthread_mutex_lock(&dev->mtx);
+    while (total_written < len)
+    {
+        if (dev->stopped)
+        {
+            pthread_mutex_unlock(&dev->mtx);
+            return total_written > 0 ? (int)total_written : -1;
+        }
+        if (dev->error != 0)
+        {
+            pthread_mutex_unlock(&dev->mtx);
+            return total_written > 0 ? (int)total_written : -1;
+        }
+
+        size_t queued = (size_t)(dev->written - dev->consumed);
+        size_t free_space = (queued < TX_RING_LIMIT) ? (TX_RING_LIMIT - queued) : 0;
+        free_space -= free_space % SAMPLE_BYTES;
+        if (free_space == 0)
+        {
+            if (timeout_ms == 0) break;
+            if (pthread_cond_timedwait(&dev->space_ready, &dev->mtx, &until) == ETIMEDOUT) break;
+            continue;
+        }
+
+        size_t remaining = len - total_written;
+        size_t to_copy = remaining < free_space ? remaining : free_space;
+        size_t pos = (size_t)(dev->written % RING_SIZE);
+        size_t first = RING_SIZE - pos < to_copy ? RING_SIZE - pos : to_copy;
+        memcpy(dev->ring + pos, buffer + total_written, first);
+        if (to_copy > first)
+        {
+            memcpy(dev->ring, buffer + total_written + first, to_copy - first);
+        }
+        dev->written += to_copy;
+        dev->tx_burst_active = true;
+        dev->tx_end_burst_pos = 0;
+        total_written += to_copy;
+    }
+    pthread_mutex_unlock(&dev->mtx);
+    return (int)total_written;
+}
+
+//=========================================================================
+int caribou_smi_rp1_end_tx_burst(caribou_smi_rp1_st* dev, uint32_t drain_timeout_ms)
+{
+    if (dev == NULL || !dev->running || !dev->tx_mode) return 0;
+
+    struct timespec until;
+    clock_gettime(CLOCK_MONOTONIC, &until);
+    until.tv_sec += drain_timeout_ms / 1000;
+    until.tv_nsec += (drain_timeout_ms % 1000) * 1000000L;
+    if (until.tv_nsec >= 1000000000L)
+    {
+        until.tv_sec++;
+        until.tv_nsec -= 1000000000L;
+    }
+
+    pthread_mutex_lock(&dev->mtx);
+    uint64_t target_written = dev->written;
+    if (dev->tx_burst_active || dev->consumed < target_written)
+    {
+        dev->tx_end_burst_pos = target_written;
+    }
+    if (drain_timeout_ms == 0)
+    {
+        pthread_mutex_unlock(&dev->mtx);
+        return 0;
+    }
+
+    // Phase 1: wait until tx_thread has pulled the last burst byte out of the userspace ring
+    while (dev->consumed < target_written && !dev->stopped && dev->error == 0)
+    {
+        if (pthread_cond_timedwait(&dev->space_ready, &dev->mtx, &until) == ETIMEDOUT)
+        {
+            pthread_mutex_unlock(&dev->mtx);
+            return -1;
+        }
+    }
+
+    // Phase 2: wait for TX_DMA_CHUNKS + 1 subsequent chunks to complete so the chunk
+    // containing the last burst sample + trailing TXC=0 frames has exited RP1 cyclic DMA
+    uint64_t target_submitted = dev->tx_chunks_pulled + TX_DMA_CHUNKS + 1;
+    while (dev->tx_chunks_submitted < target_submitted && !dev->stopped && dev->error == 0)
+    {
+        if (pthread_cond_timedwait(&dev->space_ready, &dev->mtx, &until) == ETIMEDOUT)
+        {
+            pthread_mutex_unlock(&dev->mtx);
+            return -1;
+        }
+    }
+    pthread_mutex_unlock(&dev->mtx);
+    return 0;
+}
+
+//=========================================================================
 int caribou_smi_rp1_flush(caribou_smi_rp1_st* dev)
 {
+    if (dev == NULL) return -1;
     pthread_mutex_lock(&dev->mtx);
     dev->consumed = dev->written;
+    dev->tx_burst_active = false;
+    dev->tx_end_burst_pos = 0;
+    pthread_cond_broadcast(&dev->space_ready);
     pthread_mutex_unlock(&dev->mtx);
     return 0;
 }
@@ -618,11 +1001,23 @@ int caribou_smi_rp1_flush(caribou_smi_rp1_st* dev)
 //=========================================================================
 uint32_t caribou_smi_rp1_get_dropped(caribou_smi_rp1_st* dev)
 {
+    if (dev == NULL) return 0;
     pthread_mutex_lock(&dev->mtx);
     uint32_t dropped = dev->dropped;
     dev->dropped = 0;
     pthread_mutex_unlock(&dev->mtx);
     return dropped;
+}
+
+//=========================================================================
+uint32_t caribou_smi_rp1_get_tx_underruns(caribou_smi_rp1_st* dev)
+{
+    if (dev == NULL) return 0;
+    pthread_mutex_lock(&dev->mtx);
+    uint32_t underruns = dev->tx_underruns;
+    dev->tx_underruns = 0;
+    pthread_mutex_unlock(&dev->mtx);
+    return underruns;
 }
 
 #else // CARIBOU_SMI_HAVE_PIOLIB
@@ -634,13 +1029,25 @@ caribou_smi_rp1_st* caribou_smi_rp1_open(void)
 }
 void caribou_smi_rp1_close(caribou_smi_rp1_st* dev) { (void)dev; }
 int caribou_smi_rp1_start(caribou_smi_rp1_st* dev, int channel) { (void)dev; (void)channel; return -1; }
+int caribou_smi_rp1_start_tx(caribou_smi_rp1_st* dev, int channel) { (void)dev; (void)channel; return -1; }
 int caribou_smi_rp1_stop(caribou_smi_rp1_st* dev) { (void)dev; return -1; }
 int caribou_smi_rp1_read(caribou_smi_rp1_st* dev, uint8_t* buffer, size_t len, uint32_t timeout_ms)
 {
     (void)dev; (void)buffer; (void)len; (void)timeout_ms;
     return -1;
 }
+int caribou_smi_rp1_write(caribou_smi_rp1_st* dev, const uint8_t* buffer, size_t len, uint32_t timeout_ms)
+{
+    (void)dev; (void)buffer; (void)len; (void)timeout_ms;
+    return -1;
+}
+int caribou_smi_rp1_end_tx_burst(caribou_smi_rp1_st* dev, uint32_t drain_timeout_ms)
+{
+    (void)dev; (void)drain_timeout_ms;
+    return -1;
+}
 int caribou_smi_rp1_flush(caribou_smi_rp1_st* dev) { (void)dev; return -1; }
 uint32_t caribou_smi_rp1_get_dropped(caribou_smi_rp1_st* dev) { (void)dev; return 0; }
+uint32_t caribou_smi_rp1_get_tx_underruns(caribou_smi_rp1_st* dev) { (void)dev; return 0; }
 
 #endif // CARIBOU_SMI_HAVE_PIOLIB

@@ -17,18 +17,18 @@ CaribouLite is an affordable, educational, open-source SDR evaluation platform a
   </tr>
 </table>
 
-## Raspberry Pi 5: it receives
-This is a modified version of [CaribouLabs' CaribouLite](https://github.com/cariboulabs/cariboulite) that also **receives on the Raspberry Pi 5**. The Pi 5 has no SMI bus, which is what CaribouLite used to move its samples. Here the PIO block in the Pi 5's RP1 chip reads the same pins instead, with no kernel module and no `sudo`.
+## Raspberry Pi 5: it receives and transmits
+This is a modified version of [CaribouLabs' CaribouLite](https://github.com/cariboulabs/cariboulite) that **receives and transmits full I/Q baseband samples on the Raspberry Pi 5**. The Pi 5 has no SMI bus, which is what CaribouLite used to move its samples. Here the PIO block in the Pi 5's RP1 chip drives and reads the same bus pins over cyclic DMA, paired with an updated timing-closed `v2` iCE40LP1K FPGA bitstream, with no kernel module and no `sudo`.
 
 | | Raspberry Pi 5 |
 |---|---|
 | Receive, both channels, up to 4 MSPS | Works, tested on a Pi 5 with the full (6 GHz) board |
-| Both channels at the same time | No, one at a time (on every Pi) |
+| Transmit I/Q samples, both channels, up to 4 MSPS | **Works (`CW=0`, default on Pi 5 + FPGA v2+)** — tested on `S1G` (915 MHz) and `HiF` (915 MHz & 2440 MHz) across `CF32`, `CS16`, `CS12`, `CS8`, `CF64`, `raw13bit=true`, and `SOAPY_SDR_END_BURST` PA ramp-down |
+| Sending a plain carrier (`CW=1`, or CW/synthesizer menus) | **Works — switches on a real transmitter**, verified on Pi 5 |
+| Both channels at the same time | No, half-duplex / one channel at a time (on every Pi) |
 | Receive above 2495 MHz | Not proven with this software. The one board we have hears nothing up there, probably a hardware fault on that board: others have received up to 6 GHz on their boards, with other software |
-| Sending your own samples | **Does not work on any Pi in this version.** The software refuses it |
-| Sending a plain carrier (`CW=1`, the CW and synthesizer menus) | **These switch on a real transmitter.** Not tested on the Pi 5 |
 | Compute Module 5, 2.4 GHz-only (ISM) board | Not tested |
-| Raspberry Pi 4 and older | Still in the code, but the changes made here have not been tested on them |
+| Raspberry Pi 4 and older | Still in the code (RX & `CW=1` preserved; I/Q TX requires RP1 PIO / FPGA v2), not yet tested on Pi 4 and older |
 
 Found something that works or doesn't on a board we don't have? Please open an issue.
 
@@ -76,11 +76,12 @@ To test the board without SoapySDR, build the receive-only check in `software/li
 - **One program at a time.** A second one is refused while the first is running. `SoapySDRUtil --find` still lists the radios then, but they can't be opened.
 - **Gain**: the automatic gain is on until you switch it off. To set the gain yourself (0 to 69 dB in steps of 3), call `setGainMode(..., false)` first.
 - **Tuning & DC offset**: there can be a spike in the middle of the spectrum, so tune some tens of kHz beside the signal you want, or enable the built-in software DC blocker (`dc_cancel=true` setting / SoapySDR RX DC offset mode). On `HiF` expect to be off by a few hundred Hz, plus the error of the board's crystal. For narrow signals measure it once and correct it in your program.
-- **Sensors & settings**: Device sensors expose `CPU_GOVERNOR`, `RX_DROPPED_CHUNKS`, and `TRANSPORT` (`rp1-pio` / `bcm-smi`). Channel sensors expose `RSSI`, `ENERGY`, `PLL_LOCK_MODEM`, and (on full `HiF`) `PLL_LOCK_MIXER`. Device settings expose `dc_cancel`, `iq_swap`, `fpga_led0`, and `fpga_led1`.
+- **Sensors & settings**: Device sensors expose `CPU_GOVERNOR`, `RX_DROPPED_CHUNKS`, `TX_UNDERRUN_CHUNKS`, and `TRANSPORT` (`rp1-pio` / `bcm-smi`). Channel sensors expose `RSSI`, `ENERGY`, `PLL_LOCK_MODEM`, and (on full `HiF`) `PLL_LOCK_MIXER`. Device settings expose `dc_cancel`, `iq_swap`, `fpga_led0`, and `fpga_led1`.
 - **`HiF` below 30 MHz** can be tuned, but it is outside the specification of the board.
-- **Lost samples** are reported to your program as an overflow (`SOAPY_SDR_OVERFLOW` on `readStream`, `readStreamStatus`, and `RX_DROPPED_CHUNKS`). Samples lost inside the FPGA can't be counted, so for long gaps in reading the count can be too low.
-- **Transmitting**: check what is allowed where you live, and use a dummy load. If a transmitting program is killed with `kill -9`, its carrier can stay on. Run `SoapySDRUtil --probe="driver=Cariboulite"` once to reset the radio, or remove the power.
-- **HiF channel**: tune again after switching between receive and CW. The antenna path is only set while tuning.
+- **Lost samples** are reported to your program as an overflow (`SOAPY_SDR_OVERFLOW` on `readStream`, `readStreamStatus`, and `RX_DROPPED_CHUNKS`) or TX underrun (`SOAPY_SDR_UNDERFLOW` on `writeStream`, `readStreamStatus`, and `TX_UNDERRUN_CHUNKS`). Samples lost inside the FPGA can't be counted, so for long gaps in reading the count can be too low.
+- **Transmitting**: check what is allowed where you live, and use a dummy load. On Pi 5 with FPGA `v2` (loaded automatically on startup), `setupStream(SOAPY_SDR_TX, ...)` defaults to full I/Q sample streaming (`CW=0`) and supports `SOAPY_SDR_END_BURST` for automatic PA ramp-down while keeping the stream active; pass `CW=1` for a plain unmodulated carrier. If a transmitting program is killed with `kill -9`, its carrier can stay on. Run `SoapySDRUtil --probe="driver=Cariboulite"` once to reset the radio, or remove the power.
+- **HiF RX/TX switching**: activating a TX or RX stream automatically switches the `HiF` RF front-end path (TX low-pass / high-pass / 2.4 GHz bypass) without needing to re-tune after `setFrequency()`.
+- **Zero-RF TX verification**: to verify bit-exact Pi 5 TX through the RP1 PIO, FPGA `v2`, and AT86RF215 LVDS bus without radiating any RF, build `software/libcariboulite` and run `./test_tx_loopback` (uses AT86RF215 digital `EXTLB=1` with `EEC=0` across 4.0, 2.0, 1.0, and 0.4 MSPS).
 - **Installer updates**: `./install.sh` builds the local checkout without mutating it; pass `./install.sh --pull` to pull upstream changes first.
 
 ## If it doesn't work
@@ -210,7 +211,7 @@ The gaps are defined by the design constraints of the system and may not exist i
 - 65536 Total RAM bits
 - 67 I/Os, Temp: -40-100 degC
 
-<B>Applicable RPI models</B>: RPI_1(B+/A+), RPI_2B, RPI_Zero(Zero/W/WH), RPI_3(B/A+/B+), RPI_4B, RPI_5 (receive only, see above)
+<B>Applicable RPI models</B>: RPI_1(B+/A+), RPI_2B, RPI_Zero(Zero/W/WH), RPI_3(B/A+/B+), RPI_4B, RPI_5 (RX + I/Q TX, see above)
 
 Parameter                  |  Sub-1GHz                    | Wide Tuning Channel
 ---------------------------|------------------------------|------------------------------------------------------------------
@@ -261,7 +262,7 @@ No Warranty: THE SUBJECT CONTENTS ARE PROVIDED "AS IS" WITHOUT ANY WARRANTY OF A
 Waiver and Indemnity: RECIPIENT AGREES TO WAIVE ANY AND ALL CLAIMS AGAINST THE REPOSITORY OWNERS AND CONTRIBUTORS, THEIR CONTRACTORS AND SUBCONTRACTORS, AS WELL AS ANY PRIOR RECIPIENT. IF RECIPIENT'S USE OF THE SUBJECT CONTENTS RESULTS IN ANY LIABILITIES, DEMANDS, DAMAGES, EXPENSES OR LOSSES ARISING FROM SUCH USE, INCLUDING ANY DAMAGES FROM PRODUCTS BASED ON, OR RESULTING FROM, RECIPIENT'S USE OF THE SUBJECT CONTENTS, RECIPIENT SHALL INDEMNIFY AND HOLD HARMLESS THE REPOSITORY OWNERS AND CONTRIBUTORS, THEIR CONTRACTORS AND SUBCONTRACTORS, AS WELL AS ANY PRIOR RECIPIENT, TO THE EXTENT PERMITTED BY LAW.
 
 # License and origin
-CaribouLite was created by CaribouLabs Ltd. (David Michaeli and contributors): https://github.com/cariboulabs/cariboulite. This is a modified version. It adds receive support for the Raspberry Pi 5 and fixes to the library, driver and installer; the git history lists every change. CaribouLabs is not involved in it and does not endorse it.
+CaribouLite was created by CaribouLabs Ltd. (David Michaeli and contributors): https://github.com/cariboulabs/cariboulite. This is a modified version. It adds Raspberry Pi 5 RP1 PIO receive and I/Q transmit support, timing-closed `v2` FPGA gateware, and fixes to the library, driver, and installer; the git history lists every change. CaribouLabs is not involved in it and does not endorse it.
 
 Some files carry their own license at the top of the file (for example the RFFC507x driver, `io_utils/rpi/rpi.c`, the kernel module and `gr-caribouLite`, which use the GPL). Those terms apply to those files.
 

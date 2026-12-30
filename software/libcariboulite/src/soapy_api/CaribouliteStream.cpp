@@ -470,13 +470,32 @@ int SoapySDR::Stream::ConvertNativeToOutput(const cariboulite_sample_complex_int
 }
 
 //=================================================================
-int SoapySDR::Stream::WriteSamplesGen(const void *buffer, size_t num_elements, long timeout_us)
+int SoapySDR::Stream::WriteSamplesGen(const void *buffer, size_t num_elements, long timeout_us,
+                                      bool end_burst, bool &underflowed)
 {
-    (void)timeout_us;
+    underflowed = false;
     if (native_scratch == nullptr || native_scratch_elems == 0)
     {
         return SOAPY_SDR_STREAM_ERROR;
     }
+
+    int underruns = cariboulite_radio_get_tx_underruns(radio);
+    if (underruns > 0)
+    {
+        SoapyCaribouliteSession::txUnderrunTotal.fetch_add((uint64_t)underruns, std::memory_order_relaxed);
+        underflowed = true;
+    }
+
+    if (num_elements == 0)
+    {
+        if (end_burst)
+        {
+            uint32_t drain_ms = (timeout_us > 0) ? (uint32_t)((timeout_us + 999) / 1000) : 0u;
+            cariboulite_radio_end_tx_burst(radio, drain_ms);
+        }
+        return 0;
+    }
+
     size_t n = (num_elements > native_scratch_elems) ? native_scratch_elems : num_elements;
 
     switch (format)
@@ -503,11 +522,33 @@ int SoapySDR::Stream::WriteSamplesGen(const void *buffer, size_t num_elements, l
             return SOAPY_SDR_STREAM_ERROR;
     }
 
-    int ret = cariboulite_radio_write_samples(radio, native_scratch, n);
+    int timeout_ms = 0;
+    if (timeout_us > 0)
+    {
+        long ms = (timeout_us + 999) / 1000;
+        if (ms > 30000) ms = 30000;
+        timeout_ms = (int)ms;
+    }
+
+    int ret = cariboulite_radio_write_samples_timeout(radio, native_scratch, n, timeout_ms);
+    if (ret == CARIBOULITE_RADIO_ERR_NOT_SUPPORTED)
+    {
+        return SOAPY_SDR_NOT_SUPPORTED;
+    }
     if (ret < 0)
     {
-        // never 0: a program that repeats until all is sent would loop forever
         return SOAPY_SDR_STREAM_ERROR;
     }
+    if (ret == 0)
+    {
+        return SOAPY_SDR_TIMEOUT;
+    }
+
+    // If the caller marked END_BURST and we accepted the final chunk, signal PA ramp-down
+    if (end_burst && static_cast<size_t>(ret) == num_elements)
+    {
+        cariboulite_radio_end_tx_burst(radio, 0);
+    }
+
     return ret;
 }

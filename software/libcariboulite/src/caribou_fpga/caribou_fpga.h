@@ -15,6 +15,7 @@ extern "C" {
  * @brief Tha manufacturer code - used to verify the FPGA's programming
  */
 #define CARIBOU_SDR_MANU_CODE		0x1
+#define CARIBOU_FPGA_MIN_SYS_VER	0x02
 
 #pragma pack(1)
 /**
@@ -82,11 +83,12 @@ typedef struct
  */
 typedef struct
 {
-    uint8_t rx_fifo_empty : 1;       // LSB
-    uint8_t tx_fifo_full : 1;
-    uint8_t smi_channel: 1;
-    uint8_t i_smi_test : 1;
-    uint8_t reserved : 4;            // MSB
+    uint8_t rx_fifo_empty : 1;       // LSB (bit 0)
+    uint8_t tx_fifo_full : 1;        // bit 1
+    uint8_t smi_channel: 1;          // bit 2
+    uint8_t tx_fifo_empty : 1;       // bit 3 (FPGA v2+)
+    uint8_t smi_dir : 1;             // bit 4 (0 = TX, 1 = RX; FPGA v2+)
+    uint8_t reserved : 3;            // MSB (bits 5..7)
 } caribou_fpga_smi_fifo_status_st;
 
 /**
@@ -164,6 +166,7 @@ void caribou_fpga_print_versions (caribou_fpga_st* dev);
 int caribou_fpga_get_errors (caribou_fpga_st* dev, uint8_t *err_map);
 char* caribou_fpga_get_mode_name (caribou_fpga_io_ctrl_rfm_en mode);
 int caribou_fpga_set_debug_modes (caribou_fpga_st* dev, bool dbg_fifo_push, bool dbg_fifo_pull, bool dbg_smi);
+int caribou_fpga_set_debug_loopback_tx (caribou_fpga_st* dev, bool enable);
 
 int caribou_fpga_set_sys_ctrl_tx_sample_gap (caribou_fpga_st* dev, uint8_t gap);
 int caribou_fpga_get_sys_ctrl_tx_sample_gap (caribou_fpga_st* dev, uint8_t *gap);

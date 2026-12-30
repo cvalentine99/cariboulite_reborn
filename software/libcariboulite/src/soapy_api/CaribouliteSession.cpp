@@ -13,6 +13,7 @@ size_t SoapyCaribouliteSession::sessionCount = 0;
 sys_st SoapyCaribouliteSession::sys = {0};
 int SoapyCaribouliteSession::initResult = -1;
 std::atomic<uint64_t> SoapyCaribouliteSession::rxDroppedTotal{0};
+std::atomic<uint64_t> SoapyCaribouliteSession::txUnderrunTotal{0};
 
 static zf_log_output g_prev_zf_log_output = {0, nullptr, nullptr};
 static bool g_zf_log_bridged = false;
@@ -82,6 +83,7 @@ SoapyCaribouliteSession::SoapyCaribouliteSession(system_type_en forced_type)
         cariboulite_set_log_level(cariboulite_log_level_info);
 
         rxDroppedTotal.store(0, std::memory_order_relaxed);
+        txUnderrunTotal.store(0, std::memory_order_relaxed);
 
         // opening the device reports the result
         initResult = cariboulite_init_driver(&sys, NULL);
