@@ -96,17 +96,17 @@ To test the board without SoapySDR, build the receive-only check in `software/li
 | `dmesg` says "Undervoltage detected!" | The Pi isn't getting enough power. Use a 5 V 5 A supply made for the Pi 5, plugged straight into the Pi |
 
 ## Listening from another computer
-The Pi can pass the radio on over the network with [SoapyRemote](https://github.com/pothosware/SoapyRemote). On the Pi:
-```
-sudo apt install soapyremote-server
-```
-This also starts the server, now and at every boot. To switch it off: `sudo systemctl disable --now soapyremote-server`.
+The Pi can pass the radio on over the network with [SoapyRemote](https://github.com/pothosware/SoapyRemote).
+
+**Don't just install the `soapyremote-server` package.** It starts a server at once and at every boot, as root and without a password, and anyone who can reach it can switch on the transmitter. Set it up as described in [software/soapyremote](software/soapyremote/README.md) instead: without root, and only for the computers you list. To switch the server off: `sudo systemctl disable --now soapyremote-server`.
 
 On the other computer, install `soapysdr-module-remote` and use this as the device:
 ```
 driver=remote,remote=tcp://<address of the Pi>:55132,remote:driver=Cariboulite,remote:channel=HiF
 ```
-Anyone on the network can use the radio while the server runs, so don't open that port to the internet. 4 MSPS is 128 Mbit/s: use a cable, or a lower sample rate.
+Type the whole line without any spaces. Gqrx needs `soapy=0,` in front of it, and a space anywhere, also at the end, gives `output 1 is not connected internally`.
+
+The samples are not encrypted and there is no login, so never open that port to the internet. 4 MSPS is 128 Mbit/s: use a cable, or a lower sample rate.
 
 # Raspberry Pi 4 and older
 These use the SMI bus and a kernel module. Follow [installation.md](installation.md). Two differences from the Pi 5: do **not** add the empty `dtoverlay=` line, because these boards need the settings stored on the HAT, and run `./install.sh` again after every kernel update, because the module is built for one kernel.
