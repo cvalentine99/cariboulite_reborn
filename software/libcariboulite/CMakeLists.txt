@@ -117,6 +117,7 @@ SOAPY_SDR_MODULE_UTIL(
         src/soapy_api/SoapyCariboulite.cpp
         src/soapy_api/Cariboulite.cpp
         src/soapy_api/Cariboulite.hpp
+        src/soapy_api/CaribouliteConverters.hpp
         src/soapy_api/CaribouliteStreamFunctions.cpp
         src/soapy_api/CaribouliteStream.cpp
         src/soapy_api/CaribouliteSession.cpp

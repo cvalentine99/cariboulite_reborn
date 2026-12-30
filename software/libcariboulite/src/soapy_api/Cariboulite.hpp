@@ -86,7 +86,7 @@ public:
                         const size_t numElems,
                         int &flags,
                         long long &timeNs,
-                        const long timeoutUs = 100000);
+                        const long timeoutUs = 100000) override;
 
         // writeStream signature is different from readStream!!
         int writeStream(SoapySDR::Stream *stream,
@@ -94,7 +94,33 @@ public:
                         const size_t numElems,
                         int &flags,
                         const long long timeNs = 0, // const first, don't pass as reference !
-                        const long timeoutUs = 100000);
+                        const long timeoutUs = 100000) override;
+
+        int readStreamStatus(SoapySDR::Stream *stream,
+                             size_t &chanMask,
+                             int &flags,
+                             long long &timeNs,
+                             const long timeoutUs = 100000) override;
+
+        /*******************************************************************
+         * Direct buffer access API
+         ******************************************************************/
+        size_t getNumDirectAccessBuffers(SoapySDR::Stream *stream) override;
+        int getDirectAccessBufferAddrs(SoapySDR::Stream *stream, const size_t handle, void **buffs) override;
+        int acquireReadBuffer(SoapySDR::Stream *stream,
+                              size_t &handle,
+                              const void **buffs,
+                              int &flags,
+                              long long &timeNs,
+                              const long timeoutUs = 100000) override;
+        void releaseReadBuffer(SoapySDR::Stream *stream, const size_t handle) override;
+
+        /*******************************************************************
+         * Time API
+         ******************************************************************/
+        bool hasHardwareTime(const std::string &what = "") const override;
+        long long getHardwareTime(const std::string &what = "") const override;
+        void setHardwareTime(const long long timeNs, const std::string &what = "") override;
 
         /*******************************************************************
          * Antenna API
@@ -177,6 +203,16 @@ public:
 
         std::atomic<bool> dc_cancel_enabled;
         std::atomic<bool> iq_swap_enabled;
+        std::atomic<double> current_rx_rate;
+
+        // Hardware time & sample-tick clock (monotonic, anchored at stream activate/setHardwareTime)
+        mutable std::mutex time_mutex;
+        int64_t base_wall_ns;
+        int64_t base_hw_ns;
+        int64_t stream_start_hw_ns;
+        int64_t stream_time_offset_ns;
+        uint64_t rx_sample_ticks;
+        bool rx_ticks_active;
 
         // Static load time initializations
         // Takes the radio when the first device is opened, lets go when the last one is closed.
@@ -184,7 +220,11 @@ public:
         SoapyCaribouliteSession sess;
 
 private:
+        static int64_t steadyNowNs(void);
         static system_type_en parseBoardVariant(const SoapySDR::Kwargs &args);
         void validateChannel(const int direction, const size_t channel) const;
+        void anchorStreamClockLocked(void);
+        void releaseStreamClockLocked(void);
+        long long advanceRxTicksAndTimestamp(size_t num_samples);
         int stopActiveStream(void);
 };

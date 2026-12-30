@@ -1,8 +1,10 @@
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <SoapySDR/Time.hpp>
 #include "Cariboulite.hpp"
 #include "cariboulite_config_default.h"
 
@@ -51,6 +53,13 @@ Cariboulite::Cariboulite(const SoapySDR::Kwargs &args)
     , active_stream(nullptr)
     , dc_cancel_enabled(false)
     , iq_swap_enabled(false)
+    , current_rx_rate(4000000.0)
+    , base_wall_ns(steadyNowNs())
+    , base_hw_ns(0)
+    , stream_start_hw_ns(0)
+    , stream_time_offset_ns(0)
+    , rx_sample_ticks(0)
+    , rx_ticks_active(false)
     , sess(parseBoardVariant(args))
 {
     if (sess.initResult == cariboulite_board_busy)
@@ -87,7 +96,9 @@ Cariboulite::Cariboulite(const SoapySDR::Kwargs &args)
     tx_stream = new SoapySDR::Stream(radio, cariboulite_channel_dir_tx);
 
     // the rate may still be set from an earlier use of the radio
-    rx_stream->setFilterSampleRate(getSampleRate(SOAPY_SDR_RX, 0));
+    double initial_rate = getSampleRate(SOAPY_SDR_RX, 0);
+    current_rx_rate.store(initial_rate, std::memory_order_relaxed);
+    rx_stream->setFilterSampleRate(initial_rate);
 }
 
 //========================================================
@@ -404,6 +415,19 @@ void Cariboulite::setSampleRate(const int direction, const size_t channel, const
     if (direction == SOAPY_SDR_RX)
     {
         cariboulite_radio_set_rx_samp_cutoff((cariboulite_radio_state_st*)radio, fs, radio->rx_fcut);
+        {
+            std::lock_guard<std::mutex> tlock(time_mutex);
+            if (rx_ticks_active)
+            {
+                // Preserve monotonic hardware time across mid-stream rate changes
+                double old_rate = current_rx_rate.load(std::memory_order_relaxed);
+                stream_start_hw_ns += stream_time_offset_ns +
+                    SoapySDR::ticksToTimeNs((long long)rx_sample_ticks, old_rate);
+                stream_time_offset_ns = 0;
+                rx_sample_ticks = 0;
+            }
+            current_rx_rate.store(best_rate, std::memory_order_relaxed);
+        }
         rx_stream->setFilterSampleRate(best_rate);
     }
     else if (direction == SOAPY_SDR_TX)
@@ -815,4 +839,95 @@ std::string Cariboulite::readSetting(const std::string &key) const
         return ((key == "fpga_led0") ? led0 : led1) ? "true" : "false";
     }
     throw std::runtime_error("Cariboulite::readSetting(" + key + ") unknown setting");
+}
+
+/*******************************************************************
+ * Time API
+ ******************************************************************/
+int64_t Cariboulite::steadyNowNs(void)
+{
+    auto now = std::chrono::steady_clock::now().time_since_epoch();
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(now).count();
+}
+
+//========================================================
+void Cariboulite::anchorStreamClockLocked(void)
+{
+    int64_t now_wall = steadyNowNs();
+    int64_t cur_hw = base_hw_ns + (now_wall - base_wall_ns);
+    stream_start_hw_ns = cur_hw;
+    stream_time_offset_ns = 0;
+    rx_sample_ticks = 0;
+    rx_ticks_active = true;
+}
+
+//========================================================
+void Cariboulite::releaseStreamClockLocked(void)
+{
+    if (!rx_ticks_active) return;
+    double rate = current_rx_rate.load(std::memory_order_relaxed);
+    int64_t cur_hw = stream_start_hw_ns + stream_time_offset_ns +
+                     SoapySDR::ticksToTimeNs((long long)rx_sample_ticks, rate);
+    base_wall_ns = steadyNowNs();
+    base_hw_ns = cur_hw;
+    rx_ticks_active = false;
+}
+
+//========================================================
+long long Cariboulite::advanceRxTicksAndTimestamp(size_t num_samples)
+{
+    std::lock_guard<std::mutex> lock(time_mutex);
+    double rate = current_rx_rate.load(std::memory_order_relaxed);
+    if (!rx_ticks_active)
+    {
+        anchorStreamClockLocked();
+    }
+    uint64_t start_tick = rx_sample_ticks;
+    rx_sample_ticks += (uint64_t)num_samples;
+    return (long long)(stream_start_hw_ns + stream_time_offset_ns +
+                       SoapySDR::ticksToTimeNs((long long)start_tick, rate));
+}
+
+//========================================================
+bool Cariboulite::hasHardwareTime(const std::string &what) const
+{
+    return what.empty();
+}
+
+//========================================================
+long long Cariboulite::getHardwareTime(const std::string &what) const
+{
+    if (!what.empty())
+    {
+        throw std::runtime_error("Cariboulite::getHardwareTime(" + what + ") unknown time source");
+    }
+    std::lock_guard<std::mutex> lock(time_mutex);
+    if (rx_ticks_active)
+    {
+        double rate = current_rx_rate.load(std::memory_order_relaxed);
+        return (long long)(stream_start_hw_ns + stream_time_offset_ns +
+                           SoapySDR::ticksToTimeNs((long long)rx_sample_ticks, rate));
+    }
+    int64_t now_wall = steadyNowNs();
+    return (long long)(base_hw_ns + (now_wall - base_wall_ns));
+}
+
+//========================================================
+void Cariboulite::setHardwareTime(const long long timeNs, const std::string &what)
+{
+    if (!what.empty())
+    {
+        throw std::runtime_error("Cariboulite::setHardwareTime(" + what + ") unknown time source");
+    }
+    std::lock_guard<std::mutex> lock(time_mutex);
+    int64_t now_wall = steadyNowNs();
+    if (rx_ticks_active)
+    {
+        double rate = current_rx_rate.load(std::memory_order_relaxed);
+        int64_t cur_hw = stream_start_hw_ns + stream_time_offset_ns +
+                         SoapySDR::ticksToTimeNs((long long)rx_sample_ticks, rate);
+        stream_time_offset_ns += (int64_t)timeNs - cur_hw;
+    }
+    base_wall_ns = now_wall;
+    base_hw_ns = (int64_t)timeNs;
 }
