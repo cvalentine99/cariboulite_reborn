@@ -10,6 +10,7 @@
 */
 std::vector<std::string> Cariboulite::getStreamFormats(const int direction, const size_t channel) const
 {
+    validateChannel(direction, channel);
     std::vector<std::string> formats;
     formats.push_back(SOAPY_SDR_CS16);
     formats.push_back(SOAPY_SDR_CS8);
@@ -30,6 +31,7 @@ std::vector<std::string> Cariboulite::getStreamFormats(const int direction, cons
 */
 std::string Cariboulite::getNativeStreamFormat(const int direction, const size_t channel, double &fullScale) const
 {
+    validateChannel(direction, channel);
     fullScale = (double)((1<<12)-1);
     return SOAPY_SDR_CS16;
 }
@@ -43,6 +45,7 @@ std::string Cariboulite::getNativeStreamFormat(const int direction, const size_t
 */
 SoapySDR::ArgInfoList Cariboulite::getStreamArgsInfo(const int direction, const size_t channel) const
 {
+    validateChannel(direction, channel);
 	SoapySDR::ArgInfoList streamArgs;
 	if (direction == SOAPY_SDR_TX)
 	{
@@ -113,6 +116,19 @@ SoapySDR::Stream *Cariboulite::setupStream(const int direction,
                             const std::vector<size_t> &channels, 
                             const SoapySDR::Kwargs &args)
 {
+    if (direction != SOAPY_SDR_RX && direction != SOAPY_SDR_TX)
+    {
+        throw std::invalid_argument("Cariboulite::setupStream: invalid direction");
+    }
+    if (channels.size() > 1)
+    {
+        throw std::out_of_range("Cariboulite::setupStream: only 1 channel (0) supported per S1G/HiF device");
+    }
+    for (size_t ch : channels)
+    {
+        validateChannel(direction, ch);
+    }
+
     // The streams are pre-allocated, one for RX and one for TX. Setting one up
     // must not touch the radio: the other one may be running.
     SoapySDR::Stream *stream = direction == SOAPY_SDR_TX ? tx_stream : rx_stream;
