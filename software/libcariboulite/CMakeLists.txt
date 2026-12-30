@@ -127,9 +127,12 @@ SOAPY_SDR_MODULE_UTIL(
     PREFIX ""
 )
 # SoapySDR loads the drivers of all radios into one program. Hide every internal
-# symbol (including C++ templates) so nothing collides across driver plugins.
+# symbol (including weak libstdc++ templates) so nothing collides across driver plugins.
 target_compile_options(SoapyCariboulite PRIVATE -fvisibility=hidden -fvisibility-inlines-hidden)
-target_link_options(SoapyCariboulite PRIVATE -Wl,-Bsymbolic-functions -Wl,--exclude-libs,ALL)
+target_link_options(SoapyCariboulite PRIVATE
+    -Wl,-Bsymbolic-functions
+    -Wl,--exclude-libs,ALL
+    -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/cmake/SoapyModule.ver)
 endif (SoapySDR_FOUND)
 
 # ----------------------------------
@@ -143,10 +146,16 @@ set(SOURCES_PROD src/cariboulite_production.c)
 add_executable(caribou_programmer ${SOURCES_CARIBOU_PROGRAMMER})
 add_executable(cariboulite_test_app ${SOURCES_TEST_MAIN})
 add_executable(cariboulite_util ${SOURCES_MAIN})
+add_executable(test_converters test/test_converters.cpp)
 
 target_link_libraries(caribou_programmer cariboulite)
 target_link_libraries(cariboulite_test_app cariboulite)
 target_link_libraries(cariboulite_util cariboulite)
+target_link_libraries(test_converters m)
+
+enable_testing()
+add_test(NAME test_converters COMMAND test_converters)
+set_tests_properties(test_converters PROPERTIES LABELS cariboulite)
 
 set_target_properties( caribou_programmer PROPERTIES RUNTIME_OUTPUT_DIRECTORY test)
 
