@@ -7,7 +7,7 @@
 //========================================================
 std::vector<std::string> Cariboulite::listSensors(void) const
 {
-    return {"CPU_GOVERNOR", "RX_DROPPED_CHUNKS", "TRANSPORT"};
+    return {"CPU_GOVERNOR", "RX_DROPPED_CHUNKS", "TX_UNDERRUN_CHUNKS", "TRANSPORT"};
 }
 
 //========================================================
@@ -31,6 +31,15 @@ SoapySDR::ArgInfo Cariboulite::getSensorInfo(const std::string &key) const
         info.description = "Cumulative RX chunks dropped due to host/FIFO overflow since session start";
         return info;
     }
+    if (key == "TX_UNDERRUN_CHUNKS")
+    {
+        info.key = "TX_UNDERRUN_CHUNKS";
+        info.name = "TX Underrun Chunks";
+        info.type = SoapySDR::ArgInfo::INT;
+        info.units = "chunks";
+        info.description = "Cumulative TX chunks where host ran dry mid-burst since session start";
+        return info;
+    }
     if (key == "TRANSPORT")
     {
         info.key = "TRANSPORT";
@@ -52,6 +61,10 @@ std::string Cariboulite::readSensor(const std::string &key) const
     if (key == "RX_DROPPED_CHUNKS")
     {
         return std::to_string(SoapyCaribouliteSession::rxDroppedTotal.load(std::memory_order_relaxed));
+    }
+    if (key == "TX_UNDERRUN_CHUNKS")
+    {
+        return std::to_string(SoapyCaribouliteSession::txUnderrunTotal.load(std::memory_order_relaxed));
     }
     if (key == "TRANSPORT")
     {

@@ -36,6 +36,7 @@ public:
         static size_t sessionCount;
         static int initResult;          // what cariboulite_init_driver returned
         static std::atomic<uint64_t> rxDroppedTotal;
+        static std::atomic<uint64_t> txUnderrunTotal;
 };
 
 /***********************************************************************
@@ -204,6 +205,7 @@ public:
         std::atomic<bool> dc_cancel_enabled;
         std::atomic<bool> iq_swap_enabled;
         std::atomic<double> current_rx_rate;
+        std::atomic<double> current_tx_rate;
 
         // Hardware time & sample-tick clock (monotonic, anchored at stream activate/setHardwareTime)
         mutable std::mutex time_mutex;

@@ -81,7 +81,7 @@ public:
     int ReadNative(cariboulite_sample_complex_int16 *buffer, size_t num_samples, long timeout_us, bool &overflowed);
     int ConvertNativeToOutput(const cariboulite_sample_complex_int16 *src, void *dst, size_t num_elements);
     void ApplyRxDsp(cariboulite_sample_complex_int16 *buf, size_t num_elements, bool dc_cancel, bool iq_swap);
-    int WriteSamplesGen(const void *buffer, size_t num_elements, long timeout_us);
+    int WriteSamplesGen(const void *buffer, size_t num_elements, long timeout_us, bool end_burst, bool &underflowed);
 
     // Async status queue for readStreamStatus()
     void pushStatusEvent(int code, long long timeNs);
