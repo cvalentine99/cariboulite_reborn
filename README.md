@@ -213,15 +213,40 @@ Parameter                  |  Sub-1GHz                    | Wide Tuning Channel
 ---------------------------|------------------------------|------------------------------------------------------------------
 Frequency tuner range      | 389.5-510 MHz / 779-1020 MHz | 30 MHz - 6 GHz (excluding 2398.5-2400 MHz and 2483.5-2485 MHz)
 Sample rate (ADC / DAC)    | 4 MSPS                       | 4 MSPS
-Analog bandwidth (Rx / Tx) | 2.5 MHz                      | 2.5 MHz
-Max Transmit power         | 14 dBm                       | >10 dBm @ 30-2400 MHz, >5 dBm @ 2400-6000 MHz
-Receive noise figure       | <5 dB                      | <6 dB @ 30-3500 MHz, <8 dB @ 3500-6000 MHz
+Analog bandwidth (Rx / Tx) | 2 MHz                        | 2 MHz
+Max Transmit power         | 14 dBm                       | >10 dBm @ 30-2400 MHz, >5 dBm @ 2400-6000 MHz (unverified)
+Receive noise figure       | <5 dB                      | <6 dB @ 30-3500 MHz, <8 dB @ 3500-6000 MHz (unverified)
 
 <B>Note</B>:
 (1) Feature comparison table with other SDR devices will be published shortly
 (2) Some of the above specifications are simulated rather than tested
 (3) Analog bandwidth controlled by the modem
 (4) The ISM version of the board doesn't contain the wide-range of frequencies (30-6000 MHz) and contains the native capabilities of the Modem IC.
+
+# Hardware limits
+**Software can't protect the antenna connectors.** No setting, gain or driver stops a signal that is too strong, also when no program is running. Use attenuators, and a DC block where there can be DC.
+
+Limit | Sub-1GHz (`S1G`) | Wide tuning (`HiF`, full board) | Source
+------|------------------|---------------------------------|-------
+Input power, absolute maximum | +10 dBm | **+4 dBm** | [1]
+DC on the connector, absolute maximum | ±2 V | ±2 V | [1]
+Input 1 dB compression point | -28 dBm (calculated) | -5 dBm | [1]
+Output power | 10 to 15.5 dBm | Not specified ("TBD") | [1]
+Widest receive filter | 2 MHz | 2 MHz | [2]
+Sample rates | 4, 2, 4/3, 1, 0.8, 2/3, 0.5, 0.4 MSPS | the same | [2]
+
+At an absolute maximum the board can already be damaged. Stay well below it.
+
+What the parts on the full board are listed for [3] [4]:
+- **`HiF`, amplifiers** (MAAM-011229): 50 MHz to 4 GHz. **Switches** (SKY13373): from 100 MHz. The board tunes from 30 MHz to 6 GHz, but outside these ranges its performance is not backed by the parts.
+- **`HiF`, mixer** (RFFC5072): 30 MHz to 6 GHz, with its oscillator from 85 MHz to 4.2 GHz. At most +15 dBm into the mixer.
+- **`S1G`, balun** (0896BM15E0025E): 863 to 928 MHz. The modem also covers 389.5-510 MHz, but expect it to work less well there.
+
+The `HiF` output power and noise figures in the table under [Specifications](#specifications) come from the original project, and the board's datasheet does not confirm them. Nobody has measured them for this version. Measure before you rely on them.
+
+To write the EEPROM of the HAT, hold the USER button during the whole write. It is write protected otherwise [1].
+
+Sources: [1] [CaribouLite datasheet R1.0](docs/datasheet/CaribouLite_DS_R1.0.pdf), table 2 and section 7.5. [2] AT86RF215 datasheet, Atmel-42415E, registers `RFn_RXDFE` and `RFn_RXBWC`. [3] [Parts list of the full board](hardware/rev2/assembly/full_bom/cariboulite_bom.xlsx). [4] RFFC5071/5072 datasheet, DS140110.
 
 # Disclaimer
 CaribouLite is a test equipment for RF systems. You are responsible for using your CaribouLite legally.
