@@ -70,15 +70,18 @@ Found something that works or doesn't on a board we don't have? Please open an i
 To test the board without SoapySDR, build the receive-only check in `software/libcariboulite/test` with `./pi5_bringup.sh`, then run `./pi5_bringup`.
 
 ## Good to know
-- **Sample rates**: 4000, 2000, 1333, 1000, 800, 667, 500 and 400 kSPS. Any other rate becomes 4 MSPS, with a warning in the log. Tell programs that expect something else, for example `rtl_433 -d driver=Cariboulite -s 1000k`.
-- **Pick the channel.** `driver=Cariboulite` alone opens `S1G`, which only covers 377-530 and 779-1020 MHz. For everything else use `driver=Cariboulite,channel=HiF`.
+- **Sample rates**: 4000, 2000, 1333, 1000, 800, 667, 500 and 400 kSPS. Any other rate snaps to the nearest supported rate, with a warning in the log. Tell programs that expect something else, for example `rtl_433 -d driver=Cariboulite -s 1000k`.
+- **Stream formats & scaling**: `CS16` (native, MSB-aligned full-scale `32768`, matching standard SoapySDR converters; pass stream arg `raw13bit=true` for legacy right-aligned 13-bit values), `CS12` (3 bytes/sample — 12 MB/s at 4 MSPS), `CS8`, `CF32`, and `CF64`. Stream MTU scales automatically with sample rate (`2048`–`16384` samples) and can be overridden with `bufflen=<elems>` and `buffers=<count>` (Direct Buffer Access ring buffers).
+- **Pick the channel.** `driver=Cariboulite` alone opens `S1G`, which only covers 377-530 and 779-1020 MHz. For everything else use `driver=Cariboulite,channel=HiF`. For boards with a blank HAT EEPROM, pass `board_variant=full` or `board_variant=ism`.
 - **One program at a time.** A second one is refused while the first is running. `SoapySDRUtil --find` still lists the radios then, but they can't be opened.
 - **Gain**: the automatic gain is on until you switch it off. To set the gain yourself (0 to 69 dB in steps of 3), call `setGainMode(..., false)` first.
-- **Tuning**: there can be a spike in the middle of the spectrum, so tune some tens of kHz beside the signal you want. On `HiF` expect to be off by a few hundred Hz, plus the error of the board's crystal. For narrow signals measure it once and correct it in your program.
+- **Tuning & DC offset**: there can be a spike in the middle of the spectrum, so tune some tens of kHz beside the signal you want, or enable the built-in software DC blocker (`dc_cancel=true` setting / SoapySDR RX DC offset mode). On `HiF` expect to be off by a few hundred Hz, plus the error of the board's crystal. For narrow signals measure it once and correct it in your program.
+- **Sensors & settings**: Device sensors expose `CPU_GOVERNOR`, `RX_DROPPED_CHUNKS`, and `TRANSPORT` (`rp1-pio` / `bcm-smi`). Channel sensors expose `RSSI`, `ENERGY`, `PLL_LOCK_MODEM`, and (on full `HiF`) `PLL_LOCK_MIXER`. Device settings expose `dc_cancel`, `iq_swap`, `fpga_led0`, and `fpga_led1`.
 - **`HiF` below 30 MHz** can be tuned, but it is outside the specification of the board.
-- **Lost samples** are reported to your program as an overflow. Samples lost inside the FPGA can't be counted, so for long gaps in reading the count can be too low.
+- **Lost samples** are reported to your program as an overflow (`SOAPY_SDR_OVERFLOW` on `readStream`, `readStreamStatus`, and `RX_DROPPED_CHUNKS`). Samples lost inside the FPGA can't be counted, so for long gaps in reading the count can be too low.
 - **Transmitting**: check what is allowed where you live, and use a dummy load. If a transmitting program is killed with `kill -9`, its carrier can stay on. Run `SoapySDRUtil --probe="driver=Cariboulite"` once to reset the radio, or remove the power.
 - **HiF channel**: tune again after switching between receive and CW. The antenna path is only set while tuning.
+- **Installer updates**: `./install.sh` builds the local checkout without mutating it; pass `./install.sh --pull` to pull upstream changes first.
 
 ## If it doesn't work
 | What you see | What to do |
@@ -106,7 +109,7 @@ driver=remote,remote=tcp://<address of the Pi>:55132,remote:driver=Cariboulite,r
 ```
 Type the whole line without any spaces. Gqrx needs `soapy=0,` in front of it, and a space anywhere, also at the end, gives `output 1 is not connected internally`.
 
-The samples are not encrypted and there is no login, so never open that port to the internet. 4 MSPS is 128 Mbit/s: use a cable, or a lower sample rate.
+The samples are not encrypted and there is no login, so never open that port to the internet. 4 MSPS is 128 Mbit/s in `CS16` (96 Mbit/s in `CS12`): use a cable, `CS12`, or a lower sample rate.
 
 # Raspberry Pi 4 and older
 These use the SMI bus and a kernel module. Follow [installation.md](installation.md). Two differences from the Pi 5: do **not** add the empty `dtoverlay=` line, because these boards need the settings stored on the HAT, and run `./install.sh` again after every kernel update, because the module is built for one kernel.

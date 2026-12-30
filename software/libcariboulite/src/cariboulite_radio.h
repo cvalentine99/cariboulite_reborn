@@ -607,6 +607,18 @@ int cariboulite_radio_read_samples(cariboulite_radio_state_st* radio,
                             size_t length);
 
 /**
+ * @brief Read samples with an explicit timeout in milliseconds
+ *
+ * @param timeout_ms Timeout in milliseconds. Negative values use the driver's
+ *                   rate-derived default timeout; 0 polls without blocking.
+ */
+int cariboulite_radio_read_samples_timeout(cariboulite_radio_state_st* radio,
+                            cariboulite_sample_complex_int16* buffer,
+                            cariboulite_sample_meta* metadata,
+                            size_t length,
+                            int timeout_ms);
+
+/**
  * @brief Get and clear the dropped-chunk count
  *
  * The kernel driver drops a whole chunk of RX samples when its fifo is full

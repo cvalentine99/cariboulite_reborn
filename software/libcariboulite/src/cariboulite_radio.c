@@ -693,7 +693,7 @@ typedef struct {
 static int add_entropy(uint8_t byte)
 {
     int rand_fid = open("/dev/urandom", O_RDWR);
-    if (rand_fid != 0)
+    if (rand_fid < 0)
     {
         // error opening device
         ZF_LOGE("Opening /dev/urandom device file failed");
@@ -975,6 +975,7 @@ int cariboulite_radio_set_frequency(cariboulite_radio_state_st* radio,
                                                         at86rf215_rf_channel_2400mhz, 
                                                         (uint32_t)f_rf);
             lo_act_freq = 0;
+            radio->lo_pll_locked = false;
             act_freq = modem_act_freq;
             conversion_direction = conversion_dir_none;
             caribou_smi_invert_iq(&radio->sys->smi, false);
@@ -1270,9 +1271,10 @@ int cariboulite_radio_activate_channel(cariboulite_radio_state_st* radio,
 //=========================================================================
 int cariboulite_radio_set_cw_outputs(cariboulite_radio_state_st* radio, bool lo_out, bool cw_out)
 {
-    if (radio->lo_output && radio->type == cariboulite_channel_hif)
+    if (lo_out && radio->type == cariboulite_channel_hif &&
+        radio->sys->board_info.numeric_product_id == system_type_cariboulite_full)
     {
-        radio->lo_output = lo_out;
+        radio->lo_output = true;
     }
     else
     {
@@ -1301,13 +1303,14 @@ int cariboulite_radio_get_rx_dropped(cariboulite_radio_state_st* radio)
 }
 
 //=========================================================================
-int cariboulite_radio_read_samples(cariboulite_radio_state_st* radio,
+int cariboulite_radio_read_samples_timeout(cariboulite_radio_state_st* radio,
                             cariboulite_sample_complex_int16* buffer,
                             cariboulite_sample_meta* metadata,
-                            size_t length)
+                            size_t length,
+                            int timeout_ms)
 {
     int ret = 0;
-      
+
     // Those would be the samples of the other channel
     if (radio->sys->stream_owner != NULL && radio->sys->stream_owner != radio)
     {
@@ -1315,26 +1318,35 @@ int cariboulite_radio_read_samples(cariboulite_radio_state_st* radio,
         return -1;
     }
 
-    // CaribouSMI read   
-    ret = caribou_smi_read( &radio->sys->smi, 
-                            radio->smi_channel_id, 
-                            (caribou_smi_sample_complex_int16*)buffer, 
-                            (caribou_smi_sample_meta*)metadata, 
-                            length);
+    // CaribouSMI read
+    ret = caribou_smi_read_timeout( &radio->sys->smi,
+                            radio->smi_channel_id,
+                            (caribou_smi_sample_complex_int16*)buffer,
+                            (caribou_smi_sample_meta*)metadata,
+                            length,
+                            timeout_ms);
     if (ret < 0)
     {
         // -2 reserved for debug mode
         if (ret == -1) {ZF_LOGE("SMI reading operation failed");}
         else if (ret == -2) {}
         else if (ret == -3) {ZF_LOGE("SMI data synchronization failed");}
-        
     }
     else if (ret == 0)
     {
         ZF_LOGD("SMI reading operation returned timeout");
     }
-    
+
     return ret;
+}
+
+//=========================================================================
+int cariboulite_radio_read_samples(cariboulite_radio_state_st* radio,
+                            cariboulite_sample_complex_int16* buffer,
+                            cariboulite_sample_meta* metadata,
+                            size_t length)
+{
+    return cariboulite_radio_read_samples_timeout(radio, buffer, metadata, length, -1);
 }
 
 //=========================================================================

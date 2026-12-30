@@ -109,6 +109,8 @@ typedef struct sys_st_t
 	bool board_locked;
 	int lock_fd;									// valid only when board_locked
 	pid_t lock_pid;									// the process that took the lock
+	bool skip_signal_handlers;						// true when embedded in a shared library plugin (e.g. SoapySDR)
+	system_type_en forced_sys_type;					// optional fallback variant when HAT EEPROM is blank
 } sys_st;
 
 #ifdef __cplusplus

@@ -98,6 +98,9 @@ smi_stream_state_en caribou_smi_get_driver_streaming_state(caribou_smi_st* dev);
 
 int caribou_smi_read(caribou_smi_st* dev, caribou_smi_channel_en channel, 
                         caribou_smi_sample_complex_int16* buffer, caribou_smi_sample_meta* metadata, size_t length_samples);
+int caribou_smi_read_timeout(caribou_smi_st* dev, caribou_smi_channel_en channel,
+                        caribou_smi_sample_complex_int16* buffer, caribou_smi_sample_meta* metadata,
+                        size_t length_samples, int timeout_ms);
                         
 int caribou_smi_write(caribou_smi_st* dev, caribou_smi_channel_en channel, 
                         caribou_smi_sample_complex_int16* buffer, size_t length_samples);

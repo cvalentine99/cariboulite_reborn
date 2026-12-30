@@ -6,6 +6,8 @@ project(cariboulite
         
 set(CMAKE_BUILD_TYPE Release)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+include(CheckAtomic)
 
 # Bring the headers
 include_directories(./src)
@@ -27,7 +29,8 @@ set(TARGET_LINK_LIBS    datatypes
                         zf_log
                         rt
                         m
-                        pthread)
+                        pthread
+                        ${CARIBOULITE_ATOMIC_LIB})
 
 set(SOURCES_CPP_LIB src/CaribouLiteCpp.cpp src/CaribouLiteRadioCpp.cpp)
 
@@ -114,17 +117,22 @@ SOAPY_SDR_MODULE_UTIL(
         src/soapy_api/SoapyCariboulite.cpp
         src/soapy_api/Cariboulite.cpp
         src/soapy_api/Cariboulite.hpp
+        src/soapy_api/CaribouliteConverters.hpp
         src/soapy_api/CaribouliteStreamFunctions.cpp
         src/soapy_api/CaribouliteStream.cpp
         src/soapy_api/CaribouliteSession.cpp
         src/soapy_api/CaribouliteSensors.cpp
-    LIBRARIES cariboulite iir_static
+    LIBRARIES cariboulite iir_static ${CARIBOULITE_ATOMIC_LIB}
     DESTINATION "${SOAPY_DEST}"
     PREFIX ""
 )
-# SoapySDR loads the drivers of all radios into one program. Keep our functions
-# out of sight, some have the same names there (spi_init in libbladeRF).
-target_link_options(SoapyCariboulite PRIVATE -Wl,-Bsymbolic-functions -Wl,--exclude-libs,ALL)
+# SoapySDR loads the drivers of all radios into one program. Hide every internal
+# symbol (including weak libstdc++ templates) so nothing collides across driver plugins.
+target_compile_options(SoapyCariboulite PRIVATE -fvisibility=hidden -fvisibility-inlines-hidden)
+target_link_options(SoapyCariboulite PRIVATE
+    -Wl,-Bsymbolic-functions
+    -Wl,--exclude-libs,ALL
+    -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/cmake/SoapyModule.ver)
 endif (SoapySDR_FOUND)
 
 # ----------------------------------
@@ -138,10 +146,16 @@ set(SOURCES_PROD src/cariboulite_production.c)
 add_executable(caribou_programmer ${SOURCES_CARIBOU_PROGRAMMER})
 add_executable(cariboulite_test_app ${SOURCES_TEST_MAIN})
 add_executable(cariboulite_util ${SOURCES_MAIN})
+add_executable(test_converters test/test_converters.cpp)
 
 target_link_libraries(caribou_programmer cariboulite)
 target_link_libraries(cariboulite_test_app cariboulite)
 target_link_libraries(cariboulite_util cariboulite)
+target_link_libraries(test_converters m)
+
+enable_testing()
+add_test(NAME test_converters COMMAND test_converters)
+set_tests_properties(test_converters PROPERTIES LABELS cariboulite)
 
 set_target_properties( caribou_programmer PROPERTIES RUNTIME_OUTPUT_DIRECTORY test)
 

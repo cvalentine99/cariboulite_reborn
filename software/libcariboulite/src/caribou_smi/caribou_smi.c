@@ -374,13 +374,16 @@ static int caribou_smi_rx_data_analyze(caribou_smi_st* dev,
         }
 
         // last sample interpolation (linear for I and Q or preserve)
-        if (size_shortening_samples > 0)
+        if (size_shortening_samples > 0 && cmplx_vec != NULL && i >= 2)
         {
-            //cmplx_vec[i].i = 2*cmplx_vec[i-1].i - cmplx_vec[i-2].i;
-            //cmplx_vec[i].q = 2*cmplx_vec[i-1].q - cmplx_vec[i-2].q;
-
-            cmplx_vec[i].i = 110*cmplx_vec[i-1].i/100 - cmplx_vec[i-2].i/10;
-            cmplx_vec[i].q = 110*cmplx_vec[i-1].q/100 - cmplx_vec[i-2].q/10;
+            int16_t interp_i = (int16_t)(110*cmplx_vec[i-1].i/100 - cmplx_vec[i-2].i/10);
+            int16_t interp_q = (int16_t)(110*cmplx_vec[i-1].q/100 - cmplx_vec[i-2].q/10);
+            for (int k = 0; k < size_shortening_samples; k++)
+            {
+                cmplx_vec[i + k].i = interp_i;
+                cmplx_vec[i + k].q = interp_q;
+                if (meta_offset) meta_offset[i + k].sync = meta_offset[i - 1].sync;
+            }
         }
     }
 
@@ -654,17 +657,19 @@ static int caribou_smi_calc_read_timeout(uint32_t sample_rate, size_t len)
 }
 
 //=========================================================================
-int caribou_smi_read(caribou_smi_st* dev, caribou_smi_channel_en channel,
+int caribou_smi_read_timeout(caribou_smi_st* dev, caribou_smi_channel_en channel,
                     caribou_smi_sample_complex_int16* samples,
                     caribou_smi_sample_meta* metadata,
-                    size_t length_samples)
+                    size_t length_samples,
+                    int timeout_ms)
 {
     caribou_smi_sample_complex_int16* sample_offset = samples;
     caribou_smi_sample_meta* meta_offset = metadata;
     size_t left_to_read = length_samples * CARIBOU_SMI_BYTES_PER_SAMPLE;        // in bytes
     size_t read_so_far = 0;                                                     // in samples
-    uint32_t to_millisec = caribou_smi_calc_read_timeout(dev->sample_rate, dev->native_batch_len);
-  
+    struct timespec start_ts;
+    if (timeout_ms >= 0) clock_gettime(CLOCK_MONOTONIC, &start_ts);
+
     while (left_to_read)
     {
         if (sample_offset) sample_offset = samples + read_so_far;
@@ -672,8 +677,29 @@ int caribou_smi_read(caribou_smi_st* dev, caribou_smi_channel_en channel,
 
         // current_read_len in bytes
         size_t current_read_len = ((left_to_read > dev->native_batch_len) ? dev->native_batch_len : left_to_read);
-        
-        to_millisec = caribou_smi_calc_read_timeout(dev->sample_rate, current_read_len);
+
+        uint32_t to_millisec;
+        if (timeout_ms < 0)
+        {
+            to_millisec = caribou_smi_calc_read_timeout(dev->sample_rate, current_read_len);
+        }
+        else
+        {
+            struct timespec now_ts;
+            clock_gettime(CLOCK_MONOTONIC, &now_ts);
+            int64_t elapsed_ms = (int64_t)(now_ts.tv_sec - start_ts.tv_sec) * 1000 +
+                                 (int64_t)(now_ts.tv_nsec - start_ts.tv_nsec) / 1000000;
+            if (elapsed_ms >= timeout_ms)
+            {
+                if (read_so_far > 0 || timeout_ms > 0) break;
+                to_millisec = 0;
+            }
+            else
+            {
+                to_millisec = (uint32_t)(timeout_ms - elapsed_ms);
+            }
+        }
+
         int ret = caribou_smi_timeout_read(dev, dev->read_temp_buffer, current_read_len, to_millisec);
         if (ret < 0)
         {
@@ -701,9 +727,19 @@ int caribou_smi_read(caribou_smi_st* dev, caribou_smi_channel_en channel,
         }
         read_so_far += ret / CARIBOU_SMI_BYTES_PER_SAMPLE;
         left_to_read -= ret;
+        if (timeout_ms == 0) break;
     }
 
     return read_so_far;
+}
+
+//=========================================================================
+int caribou_smi_read(caribou_smi_st* dev, caribou_smi_channel_en channel,
+                    caribou_smi_sample_complex_int16* samples,
+                    caribou_smi_sample_meta* metadata,
+                    size_t length_samples)
+{
+    return caribou_smi_read_timeout(dev, channel, samples, metadata, length_samples, -1);
 }
 
 #define SMI_TX_SAMPLE_SOF               (1<<2)

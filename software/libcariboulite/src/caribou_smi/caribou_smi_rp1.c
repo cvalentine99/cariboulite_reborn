@@ -138,6 +138,7 @@ struct caribou_smi_rp1
 
     pthread_mutex_t mtx;            // guards everything below
     pthread_cond_t data_ready;
+    bool stopped;
     uint8_t* ring;
     uint64_t written;               // total bytes in and out of the ring
     uint64_t consumed;
@@ -498,9 +499,12 @@ int caribou_smi_rp1_start(caribou_smi_rp1_st* dev, int channel)
         goto fail;
     }
 
+    pthread_mutex_lock(&dev->mtx);
+    dev->stopped = false;
     dev->written = dev->consumed = 0;
     dev->dropped = 0;
     dev->error = 0;
+    pthread_mutex_unlock(&dev->mtx);
 
     ret = pthread_create(&dev->thread, NULL, rx_thread, dev);
     if (ret != 0)
@@ -540,6 +544,11 @@ int caribou_smi_rp1_stop(caribou_smi_rp1_st* dev)
     caribou_smi_rp1_setup_ios();
     pthread_mutex_unlock(&dev->bus_mtx);
 
+    pthread_mutex_lock(&dev->mtx);
+    dev->stopped = true;
+    pthread_cond_broadcast(&dev->data_ready);
+    pthread_mutex_unlock(&dev->mtx);
+
     pthread_cancel(dev->thread);
     pthread_join(dev->thread, NULL);
     pio_close(dev->pio);
@@ -565,9 +574,16 @@ int caribou_smi_rp1_read(caribou_smi_rp1_st* dev, uint8_t* buffer, size_t len, u
     }
 
     pthread_mutex_lock(&dev->mtx);
-    while (dev->written - dev->consumed < len && dev->error == 0)
+    while (dev->written - dev->consumed < len && dev->error == 0 && !dev->stopped)
     {
+        if (timeout_ms == 0) break;
         if (pthread_cond_timedwait(&dev->data_ready, &dev->mtx, &until) == ETIMEDOUT) break;
+    }
+
+    if (dev->stopped)
+    {
+        pthread_mutex_unlock(&dev->mtx);
+        return 0;
     }
 
     size_t available = dev->written - dev->consumed;
